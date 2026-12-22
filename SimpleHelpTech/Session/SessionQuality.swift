@@ -81,9 +81,7 @@ struct SessionPerformance: Equatable {
     private var lastInputAt: Date?
 
     var pillTitle: String {
-        let fps = framesPerSecond > 0 ? String(format: "%.0f fps", framesPerSecond) : "— fps"
-        let latency = latencyMs > 0 ? "\(latencyMs) ms" : "— ms"
-        return "\(latency) · \(fps)"
+        SessionHUDLayout.telemetryText(latencyMs: latencyMs, framesPerSecond: framesPerSecond)
     }
 
     mutating func noteInput(at date: Date = Date()) {

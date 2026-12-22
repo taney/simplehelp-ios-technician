@@ -124,6 +124,29 @@ enum SessionLayoutMode: String, Equatable {
     case split
 }
 
+enum SessionHUDLayout {
+    static let telemetryPillWidth: CGFloat = 132
+    static let statusPillMaxWidth: CGFloat = 168
+    static let expandedMenuWidth: CGFloat = 92
+    static let compactMenuWidth: CGFloat = 44
+    static let menuTitleMinimumWidth: CGFloat = 600
+
+    static func showsMenuTitle(containerWidth: CGFloat, regularSizeClass: Bool) -> Bool {
+        regularSizeClass || containerWidth >= menuTitleMinimumWidth
+    }
+
+    static func toolbarMaxWidth(containerWidth: CGFloat, showsMenuTitle: Bool) -> CGFloat {
+        let menuWidth = showsMenuTitle ? expandedMenuWidth : compactMenuWidth
+        return max(containerWidth - menuWidth - 28, 160)
+    }
+
+    static func telemetryText(latencyMs: Int, framesPerSecond: Double) -> String {
+        let latency = latencyMs > 0 ? String(format: "%4d ms", min(latencyMs, 9999)) : "   — ms"
+        let fps = framesPerSecond > 0 ? String(format: "%2.0f fps", min(framesPerSecond, 99)) : " — fps"
+        return "\(latency) · \(fps)"
+    }
+}
+
 enum SessionChrome {
     static let expandedToolbarHeight: CGFloat = 168
     static let collapsedHandleSize = CGSize(width: 52, height: 36)

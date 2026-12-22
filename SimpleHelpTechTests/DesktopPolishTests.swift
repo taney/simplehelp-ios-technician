@@ -235,6 +235,16 @@ final class SessionQualitySettingsTests: XCTestCase {
         XCTAssertEqual(performance.latencyMs, 42)
         XCTAssertEqual(performance.framesPerSecond, 1)
         XCTAssertTrue(performance.pillTitle.contains("42 ms"))
+        XCTAssertEqual(
+            SessionHUDLayout.telemetryText(latencyMs: 4, framesPerSecond: 4).count,
+            SessionHUDLayout.telemetryText(latencyMs: 327, framesPerSecond: 12).count
+        )
+        XCTAssertTrue(SessionHUDLayout.showsMenuTitle(containerWidth: 844, regularSizeClass: false))
+        XCTAssertFalse(SessionHUDLayout.showsMenuTitle(containerWidth: 390, regularSizeClass: false))
+        XCTAssertEqual(
+            SessionHUDLayout.toolbarMaxWidth(containerWidth: 844, showsMenuTitle: true),
+            SessionHUDLayout.toolbarMaxWidth(containerWidth: 844, showsMenuTitle: true)
+        )
     }
 
     func testBlankAndLockStayUnsupportedOnWebTech() {

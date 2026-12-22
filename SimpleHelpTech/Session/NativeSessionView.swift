@@ -67,6 +67,14 @@ struct SessionHostView: View {
         let _ = model.consoleTick
         GeometryReader { proxy in
             let wide = proxy.size.width >= 900 || horizontalSizeClass == .regular
+            let showsMenuTitle = SessionHUDLayout.showsMenuTitle(
+                containerWidth: proxy.size.width,
+                regularSizeClass: horizontalSizeClass == .regular
+            )
+            let toolbarWidth = SessionHUDLayout.toolbarMaxWidth(
+                containerWidth: proxy.size.width,
+                showsMenuTitle: showsMenuTitle
+            )
             let chromeExclusions = SessionChrome.exclusionRects(in: proxy.size, expanded: toolbarExpanded)
             ZStack {
                 Color.black.ignoresSafeArea()
@@ -84,9 +92,9 @@ struct SessionHostView: View {
             .overlay(alignment: .top) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .top, spacing: 8) {
-                        menuButton
+                        menuButton(showsTitle: showsMenuTitle)
                         Spacer(minLength: 8)
-                        sessionToolbar(wide: wide, width: max(proxy.size.width - 118, 180))
+                        sessionToolbar(wide: wide, width: toolbarWidth)
                     }
                     if model.localSessions.count > 1 {
                         sessionSwitcher
@@ -95,6 +103,13 @@ struct SessionHostView: View {
                 .padding(.top, 10)
                 .padding(.horizontal, 10)
                 .zIndex(10)
+            }
+            .overlay(alignment: .topTrailing) {
+                telemetryOverlay
+                    .padding(.top, toolbarExpanded ? 58 : 52)
+                    .padding(.trailing, 10)
+                    .zIndex(11)
+                    .allowsHitTesting(false)
             }
         }
         .statusBarHidden(true)
@@ -223,18 +238,45 @@ struct SessionHostView: View {
         }
     }
 
-    private var menuButton: some View {
+    private func menuButton(showsTitle: Bool) -> some View {
         Button {
             showMainMenu = true
         } label: {
-            Label("Menu", systemImage: "line.3.horizontal")
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
+            Group {
+                if showsTitle {
+                    Label("Menu", systemImage: "line.3.horizontal")
+                        .labelStyle(.titleAndIcon)
+                } else {
+                    Image(systemName: "line.3.horizontal")
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, showsTitle ? 12 : 10)
+            .padding(.vertical, 8)
+            .frame(minWidth: showsTitle ? SessionHUDLayout.expandedMenuWidth : SessionHUDLayout.compactMenuWidth)
+            .background(.ultraThinMaterial, in: Capsule())
         }
         .buttonStyle(.plain)
+        .fixedSize()
         .accessibilityLabel("Open main menu")
+    }
+
+    private var telemetryOverlay: some View {
+        HStack(spacing: 8) {
+            Text(session.performance.pillTitle)
+                .font(.caption2.monospacedDigit())
+                .lineLimit(1)
+                .frame(width: SessionHUDLayout.telemetryPillWidth, alignment: .center)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+            Text(statusCaption)
+                .font(.caption2)
+                .lineLimit(1)
+                .frame(width: SessionHUDLayout.statusPillMaxWidth, alignment: .trailing)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+        }
     }
 
     private func floatingPill(wide: Bool, width: CGFloat) -> some View {
@@ -344,22 +386,8 @@ struct SessionHostView: View {
                 }
                 .padding(8)
             }
-            .frame(maxWidth: min(width, 720), maxHeight: 44)
+            .frame(width: min(width, 720), height: 44)
             .background(.ultraThinMaterial, in: Capsule())
-
-            HStack(spacing: 8) {
-                Text(session.performance.pillTitle)
-                    .font(.caption2.monospacedDigit())
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.ultraThinMaterial, in: Capsule())
-                Text(statusCaption)
-                    .font(.caption2)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.ultraThinMaterial, in: Capsule())
-            }
-            .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
         .onTapGesture { bumpHUD() }
