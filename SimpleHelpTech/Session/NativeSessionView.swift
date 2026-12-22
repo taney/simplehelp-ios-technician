@@ -83,9 +83,10 @@ struct SessionHostView: View {
         }
         .statusBarHidden(true)
         .sheet(isPresented: $showClipboard) {
-            clipboardSheet
-                .presentationBackground(Color(red: 0.09, green: 0.11, blue: 0.15))
-                .preferredColorScheme(.dark)
+            ClipboardVaultSheet(session: session) {
+                showClipboard = false
+            }
+            .environment(model)
         }
         .sheet(isPresented: $showDiagnostics) {
             DiagnosticsView()
@@ -311,67 +312,6 @@ struct SessionHostView: View {
             .padding(10)
         }
         .background(.ultraThinMaterial)
-    }
-
-    private var clipboardSheet: some View {
-        NavigationStack {
-            List {
-                Section {
-                    clipboardAction("Send", icon: "arrow.up.doc") { session.sendClipboard(paste: false) }
-                    clipboardAction("Send & Paste", icon: "doc.on.clipboard") { session.sendClipboard(paste: true) }
-                    clipboardAction("Fetch", icon: "arrow.down.doc") { session.fetchClipboard() }
-                }
-                Section("Local clipboard") {
-                    Text(localClipboardPreview)
-                        .font(.footnote)
-                        .foregroundStyle(.white)
-                        .textSelection(.enabled)
-                }
-                if !session.clipboardText.isEmpty {
-                    Section("Remote clipboard") {
-                        Text(session.clipboardText)
-                            .font(.footnote)
-                            .foregroundStyle(.white)
-                            .textSelection(.enabled)
-                    }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Color(red: 0.09, green: 0.11, blue: 0.15))
-            .navigationTitle("Clipboard")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { showClipboard = false }
-                        .foregroundStyle(.white)
-                }
-            }
-            .toolbarBackground(Color(red: 0.09, green: 0.11, blue: 0.15), for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-        }
-        .presentationDetents([.medium])
-        .presentationBackground(Color(red: 0.09, green: 0.11, blue: 0.15))
-        .preferredColorScheme(.dark)
-    }
-
-    private var localClipboardPreview: String {
-        let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return text.isEmpty ? "Clipboard is empty" : text
-    }
-
-    private func clipboardAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                Text(title)
-                    .foregroundStyle(.white)
-                Spacer()
-            }
-        }
-        .listRowBackground(Color(red: 0.14, green: 0.17, blue: 0.22))
     }
 
     private var connectingOverlay: some View {

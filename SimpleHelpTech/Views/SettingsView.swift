@@ -3,6 +3,8 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var showDiagnostics = false
+    @State private var integrationToken = ""
+    @State private var tokenSaved = false
 
     var body: some View {
         Form {
@@ -41,6 +43,27 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section("Integration API") {
+                SecureField("Server API token", text: $integrationToken)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Save Token") {
+                    model.keychain.saveIntegrationAPIToken(integrationToken)
+                    tokenSaved = true
+                }
+                if !(model.keychain.readIntegrationAPIToken() ?? "").isEmpty {
+                    Button("Clear Token", role: .destructive) {
+                        integrationToken = ""
+                        model.keychain.deleteIntegrationAPIToken()
+                        tokenSaved = false
+                    }
+                }
+                Text(tokenSaved || !(model.keychain.readIntegrationAPIToken() ?? "").isEmpty
+                     ? "Token is stored in the iOS Keychain and is used only for Custom Machine Properties."
+                     : "Optional. Create a token in SimpleHelp Administration to load server machine properties.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("About") {
                 HStack {
                     Text("Version")
@@ -59,5 +82,9 @@ struct SettingsView: View {
         }
         .navigationTitle("Settings")
         .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
+        .onAppear {
+            integrationToken = model.keychain.readIntegrationAPIToken() ?? ""
+            tokenSaved = !integrationToken.isEmpty
+        }
     }
 }

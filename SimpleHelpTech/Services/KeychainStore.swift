@@ -7,6 +7,20 @@ struct StoredCredentials: Equatable {
     var password: String
 }
 
+struct VaultEntry: Codable, Equatable, Identifiable, Hashable {
+    var id: String
+    var label: String
+    var value: String
+    var maskAsPassword: Bool
+
+    init(id: String = UUID().uuidString, label: String, value: String, maskAsPassword: Bool) {
+        self.id = id
+        self.label = label
+        self.value = value
+        self.maskAsPassword = maskAsPassword
+    }
+}
+
 struct StoredCookie: Codable, Equatable {
     var name: String
     var value: String
@@ -129,6 +143,44 @@ struct KeychainStore: Sendable {
     }
 
     @discardableResult
+    func saveIntegrationAPIToken(_ token: String) -> Bool {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            deleteIntegrationAPIToken()
+            return true
+        }
+        return save(account: "integrationAPIToken", value: trimmed)
+    }
+
+    func readIntegrationAPIToken() -> String? {
+        read(account: "integrationAPIToken")
+    }
+
+    func deleteIntegrationAPIToken() {
+        delete(account: "integrationAPIToken")
+    }
+
+    @discardableResult
+    func saveVault(_ entries: [VaultEntry], machineID: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(entries),
+              let json = String(data: data, encoding: .utf8) else { return false }
+        return save(account: vaultAccount(machineID), value: json)
+    }
+
+    func readVault(machineID: String) -> [VaultEntry] {
+        guard let json = read(account: vaultAccount(machineID)),
+              let data = json.data(using: .utf8),
+              let entries = try? JSONDecoder().decode([VaultEntry].self, from: data) else {
+            return []
+        }
+        return entries
+    }
+
+    func deleteVault(machineID: String) {
+        delete(account: vaultAccount(machineID))
+    }
+
+    @discardableResult
     func save(account: String, value: String) -> Bool {
         let data = Data(value.utf8)
         let query = baseQuery(account: account)
@@ -191,6 +243,10 @@ struct KeychainStore: Sendable {
 
     private func machinePasswordAccount(_ machineID: String) -> String {
         "machinePassword.\(machineID)"
+    }
+
+    private func vaultAccount(_ machineID: String) -> String {
+        "vault.\(machineID)"
     }
 
     private func logStatus(_ status: OSStatus, operation: String, account: String) {

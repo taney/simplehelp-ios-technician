@@ -193,6 +193,17 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
     }
 
+    func typeText(_ text: String) {
+        let events = TypedInput.events(for: text)
+        note("Enter as typed \(events.count) keys")
+        Task {
+            for event in events {
+                try? await sendSession(subplane: 0, payload: TypedInput.keyMessage(for: event))
+                try? await Task.sleep(nanoseconds: TypedInput.pacingNanoseconds)
+            }
+        }
+    }
+
     func runToolboxItem(_ item: ToolboxItem) async {
         let command: [String: Any] = [
             "type": SHMsg.commandRunToolboxItem,

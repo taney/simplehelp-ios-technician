@@ -13,6 +13,7 @@ final class AppModel {
     var authClient: AuthClient
     var console: ConsoleClient
     var toolbox: ToolboxStore
+    var integrationAPI: IntegrationAPIClient
     var liveSessions: [String: SessionClient] = [:]
     var isAuthenticated = false
     var isLocked = false
@@ -34,6 +35,7 @@ final class AppModel {
         self.authClient = auth
         self.console = ConsoleClient(settings: settings, auth: auth, urlSession: urlSession)
         self.toolbox = ToolboxStore(settings: settings, auth: auth, urlSession: urlSession)
+        self.integrationAPI = IntegrationAPIClient(settings: settings, urlSession: urlSession)
         self.console.onChange = { [weak self] in
             self?.consoleTick += 1
         }
@@ -223,6 +225,17 @@ final class AppModel {
         await toolbox.reload(username: username, uniqueID: console.user?.uniqueID)
     }
 
+    var hasIntegrationAPIToken: Bool {
+        !(keychain.readIntegrationAPIToken() ?? "").isEmpty
+    }
+
+    func fetchServerMachineProperties(machineID: String) async throws -> [MachineProperty] {
+        try await integrationAPI.fetchMachineProperties(
+            machineID: machineID,
+            token: keychain.readIntegrationAPIToken() ?? ""
+        )
+    }
+
     func runToolboxItem(_ item: ToolboxItem, machineID: String) async {
         let username = console.user?.username ?? keychain.readCredentials()?.username ?? ""
         await toolbox.run(
@@ -370,5 +383,6 @@ final class AppModel {
         toolbox.onChange = { [weak self] in
             self?.consoleTick += 1
         }
+        integrationAPI = IntegrationAPIClient(settings: settings, urlSession: urlSession)
     }
 }

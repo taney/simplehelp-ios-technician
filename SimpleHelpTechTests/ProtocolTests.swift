@@ -604,6 +604,8 @@ final class KeychainStoreTests: XCTestCase {
         store.deleteMachinePassword(machineID: "SG_TEST")
         store.deleteSessionToken()
         store.deleteCookies(host: "hpconnect.me")
+        store.deleteVault(machineID: "SG_TEST")
+        store.deleteIntegrationAPIToken()
         super.tearDown()
     }
 
@@ -1035,6 +1037,82 @@ final class ANSITerminalFormattingTests: XCTestCase {
         let glyph = TerminalMetrics.glyphSize(fontSize: 13)
         XCTAssertGreaterThan(glyph.width, 4)
         XCTAssertGreaterThan(glyph.height, 8)
+    }
+}
+
+final class TypedInputAndVaultTests: XCTestCase {
+    func testTypeTextFramesUnicodeAndLineBreaksAsEnter() {
+        let events = TypedInput.events(for: "A😀\r\nB\nC\rD")
+        XCTAssertEqual(events, [
+            .character(65),
+            .character(0x1F600),
+            .enter,
+            .character(66),
+            .enter,
+            .character(67),
+            .enter,
+            .character(68)
+        ])
+
+        let enter = TypedInput.keyMessage(for: .enter)
+        XCTAssertEqual(enter["type"] as? Int, SHMsg.key)
+        XCTAssertEqual(enter["preferMappedMode"] as? Bool, false)
+        XCTAssertEqual(enter["javaKeycode"] as? Int, 10)
+        XCTAssertEqual(enter["andRelease"] as? Bool, true)
+        XCTAssertEqual(enter["characterTyped"] as? Int, 65535)
+
+        let typed = TypedInput.keyMessage(for: .character(0x1F600))
+        XCTAssertEqual(typed["preferMappedMode"] as? Bool, true)
+        XCTAssertEqual(typed["andRelease"] as? Bool, true)
+        XCTAssertEqual(typed["characterTyped"] as? Int, 0x1F600)
+        XCTAssertEqual(typed["javaKeycode"] as? Int, 0)
+        XCTAssertGreaterThanOrEqual(TypedInput.pacingNanoseconds, 8_000_000)
+        XCTAssertLessThanOrEqual(TypedInput.pacingNanoseconds, 15_000_000)
+    }
+
+    func testMachinePropertyDecodingAndPasswordMasking() throws {
+        let objectJSON = try JSONValue.parse("""
+        {"machineID":"SG_1","name":"Desk","properties":[{"key":"AdminPassword","value":"s3cret"},{"key":"Site","value":"HQ"}]}
+        """)
+        let objectProps = MachinePropertiesDecoder.parse(objectJSON, fallbackMachineID: "SG_1")
+        XCTAssertEqual(objectProps.map(\.key), ["AdminPassword", "Site"])
+        XCTAssertEqual(objectProps[0].value, "s3cret")
+        XCTAssertTrue(objectProps[0].isSecret)
+        XCTAssertFalse(objectProps[1].isSecret)
+        XCTAssertEqual(MachinePropertyMasking.displayValue("s3cret", secret: true, revealed: false), "••••••")
+        XCTAssertEqual(MachinePropertyMasking.displayValue("s3cret", secret: true, revealed: true), "s3cret")
+        XCTAssertTrue(MachinePropertyMasking.isSecretKey("wifi_pwd"))
+        XCTAssertTrue(MachinePropertyMasking.isSecretKey("API_TOKEN"))
+        XCTAssertTrue(MachinePropertyMasking.isSecretKey("pin"))
+        XCTAssertFalse(MachinePropertyMasking.isSecretKey("Site"))
+
+        let arrayJSON = try JSONValue.parse("""
+        [{"machineID":"SG_2","properties":{"LicenseKey":"abc","Owner":"Taney"}}]
+        """)
+        let arrayProps = MachinePropertiesDecoder.parse(arrayJSON, fallbackMachineID: "SG_2")
+        XCTAssertEqual(Set(arrayProps.map(\.key)), ["LicenseKey", "Owner"])
+        XCTAssertTrue(arrayProps.first { $0.key == "LicenseKey" }?.isSecret == true)
+    }
+
+    func testLocalVaultPersistsPerMachineInKeychain() {
+        let store = KeychainStore(service: "me.hpconnect.SimpleHelpTech.tests.\(UUID().uuidString)")
+        defer {
+            store.deleteVault(machineID: "SG_A")
+            store.deleteVault(machineID: "SG_B")
+            store.deleteIntegrationAPIToken()
+        }
+        let entries = [
+            VaultEntry(id: "1", label: "Windows login", value: "pw-one", maskAsPassword: true),
+            VaultEntry(id: "2", label: "Notes", value: "front desk", maskAsPassword: false)
+        ]
+        XCTAssertTrue(store.saveVault(entries, machineID: "SG_A"))
+        XCTAssertEqual(store.readVault(machineID: "SG_A"), entries)
+        XCTAssertTrue(store.readVault(machineID: "SG_B").isEmpty)
+
+        XCTAssertTrue(store.saveIntegrationAPIToken("server-token"))
+        XCTAssertEqual(store.readIntegrationAPIToken(), "server-token")
+        store.deleteIntegrationAPIToken()
+        XCTAssertNil(store.readIntegrationAPIToken())
     }
 }
 
