@@ -324,6 +324,109 @@ final class SessionConnectTests: XCTestCase {
         session.disconnect()
     }
 
+    func testTerminalStartsOnlyAfterPasswordOKAndSplitLayoutToggles() async throws {
+        let (session, mock) = try await connectedSession()
+        session.startTerminalIfNeeded()
+        XCTAssertFalse(mock.sent.contains { text in
+            (try? JSONValue.parse(text))?["payload"]["payload"]["type"].int == SHMsg.terminalNew
+        })
+
+        mock.enqueue(.text(#"{"plane":2,"payload":{"machineID":"SG_GJLADC1"}}"#))
+        mock.enqueue(.text(#"{"plane":2,"payload":{"plane":0,"payload":{"type":-1412623820}}}"#))
+
+        try await waitUntil(timeout: 2) {
+            mock.sent.contains { text in
+                guard let json = try? JSONValue.parse(text) else { return false }
+                return json["plane"].int == 2
+                    && json["payload"]["plane"].int == 5
+                    && json["payload"]["payload"]["type"].int == SHMsg.terminalNew
+            }
+        }
+
+        mock.enqueue(.text(#"{"plane":2,"payload":{"plane":5,"payload":{"type":655363,"data":"C:\\>"}}}"#))
+        try await waitUntil(timeout: 2) { session.terminalBytesReceived > 0 }
+        XCTAssertGreaterThan(session.terminalBytesReceived, 0)
+        XCTAssertEqual(session.terminal.grid[0][0].character, "C")
+
+        session.openSplitTerminal()
+        XCTAssertEqual(session.layoutMode, .split)
+        XCTAssertTrue(session.splitTerminal)
+        session.openTerminal()
+        XCTAssertEqual(session.layoutMode, .terminal)
+        session.showDesktop()
+        XCTAssertEqual(session.layoutMode, .desktop)
+        session.disconnect()
+    }
+
+    func testCADHandshakeSendsFollowUpAfterElevationReply() async throws {
+        let (session, mock) = try await connectedSession()
+        mock.enqueue(.text(#"{"plane":2,"payload":{"machineID":"SG_GJLADC1"}}"#))
+        mock.enqueue(.text(#"{"plane":2,"payload":{"plane":0,"payload":{"type":-1412623820}}}"#))
+        try await waitUntil(timeout: 2) {
+            mock.sent.contains { text in
+                (try? JSONValue.parse(text))?["payload"]["payload"]["type"].int == SHMsg.terminalNew
+            }
+        }
+
+        session.sendCAD()
+        try await waitUntil(timeout: 2) {
+            mock.sent.contains { text in
+                guard let json = try? JSONValue.parse(text) else { return false }
+                return json["payload"]["plane"].int == 4
+                    && json["payload"]["payload"]["command"]["type"].int == SHMsg.requestElevationAndRun
+            }
+        }
+        let step1 = try XCTUnwrap(mock.sent.compactMap { try? JSONValue.parse($0) }.last {
+            $0["payload"]["payload"]["command"]["type"].int == SHMsg.requestElevationAndRun
+        })
+        let conv = try XCTUnwrap(step1["payload"]["payload"]["conv"].string)
+        mock.enqueue(.text(#"{"plane":2,"payload":{"plane":4,"payload":{"conv":"\#(conv)","command":{"type":65558,"command":{"type":-1061158876}}}}}"#))
+
+        try await waitUntil(timeout: 2) {
+            mock.sent.contains { text in
+                guard let json = try? JSONValue.parse(text) else { return false }
+                return json["payload"]["plane"].int == 4
+                    && json["payload"]["payload"]["command"]["type"].int == SHMsg.commandDoControlAltDelete
+                    && json["payload"]["payload"]["conv"].string != conv
+            }
+        }
+        session.disconnect()
+    }
+
+    private func connectedSession() async throws -> (SessionClient, MockWebSocketTransport) {
+        let model = AppModel()
+        let machine = RemoteMachine(
+            machineID: "SG_GJLADC1",
+            name: "GJLADC1",
+            online: true,
+            sessionCount: 0,
+            os: "Windows 11",
+            consoleUser: "admin",
+            groups: ["Servers"],
+            hostname: "GJLADC1",
+            wanIP: ""
+        )
+        model.connect(to: machine)
+        let mock = MockWebSocketTransport()
+        let session = SessionClient(
+            launch: model.sessionLaunch!,
+            settings: model.settings,
+            auth: model.authClient,
+            urlSession: model.urlSession,
+            transportFactory: { _ in mock }
+        )
+        session.connect()
+        try await waitUntil(timeout: 1) { mock.sent.count >= 1 }
+        mock.enqueue(.text(#"{"code":1}"#))
+        mock.enqueue(.text(#"{"transientTechUser":{"uniqueID":1,"displayName":"Taney","username":"taney","emailAddress":"","permissions":{"canRemoteAccess":true,"canRemoteSupport":true}}}"#))
+        try await waitUntil(timeout: 2) {
+            mock.sent.contains { text in
+                (try? JSONValue.parse(text))?["payload"]["payload"]["type"].int == SHMsg.connectToMachine
+            }
+        }
+        return (session, mock)
+    }
+
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -584,6 +687,44 @@ final class MachineGroupingTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
     }
 
+    func testSlashSeparatedGroupsBuildNestedTreeWithAggregateCounts() {
+        let machines = [
+            machine("SG_1", name: "FS01", groups: ["CWDL - CWDL CPAs / Servers"], online: true),
+            machine("SG_2", name: "FS02", groups: ["CWDL - CWDL CPAs", "Servers"], online: false),
+            machine("SG_3", name: "PC01", groups: ["CWDL - CWDL CPAs / Workstations"], online: true),
+            machine("SG_4", name: "Direct", groups: ["CWDL - CWDL CPAs"], online: true)
+        ]
+        let tree = MachineGrouping.tree(from: machines)
+        XCTAssertEqual(tree.map(\.name), ["CWDL - CWDL CPAs"])
+        XCTAssertEqual(tree[0].badge, "3 / 4")
+        XCTAssertEqual(tree[0].machines.map(\.displayName), ["Direct"])
+        XCTAssertEqual(tree[0].children.map(\.name), ["Servers", "Workstations"])
+        XCTAssertEqual(tree[0].children[0].path, "CWDL - CWDL CPAs / Servers")
+        XCTAssertEqual(tree[0].children[0].badge, "1 / 2")
+        XCTAssertEqual(tree[0].children[1].badge, "1 / 1")
+
+        let collapsed: Set<String> = ["CWDL - CWDL CPAs"]
+        let collapsedRows = MachineGrouping.visibleRows(
+            nodes: tree,
+            collapsed: collapsed,
+            search: "",
+            matchingPaths: Set(MachineGrouping.allPaths(in: tree))
+        )
+        XCTAssertEqual(collapsedRows.count, 1)
+
+        let searchRows = MachineGrouping.visibleRows(
+            nodes: MachineGrouping.tree(from: MachineGrouping.filteredMachines(machines, search: "FS01", onlineOnly: false)),
+            collapsed: collapsed,
+            search: "FS01",
+            matchingPaths: Set(MachineGrouping.allPaths(in: MachineGrouping.tree(from: MachineGrouping.filteredMachines(machines, search: "FS01", onlineOnly: false))))
+        )
+        XCTAssertTrue(searchRows.contains { row in
+            if case .folder(let node) = row { return node.name == "Servers" }
+            return false
+        })
+        XCTAssertEqual(MachineGrouping.ancestorPaths(of: "CWDL - CWDL CPAs / Servers"), ["CWDL - CWDL CPAs"])
+    }
+
     private func machine(_ id: String, name: String, groups: [String], online: Bool) -> RemoteMachine {
         RemoteMachine(
             machineID: id,
@@ -599,6 +740,7 @@ final class MachineGroupingTests: XCTestCase {
     }
 }
 
+@MainActor
 final class SessionInputProtocolTests: XCTestCase {
     func testMouseFramesUseNativeButtonAndIntegerPoints() throws {
         let move = try encodedSession(subplane: 0, payload: SessionMessages.mouseMove(x: 100, y: 200))
@@ -675,6 +817,11 @@ final class SessionInputProtocolTests: XCTestCase {
         XCTAssertEqual(alt["dataString"].string, "ok")
         XCTAssertEqual(RemoteOSKind.detect("Windows 11").terminalShell, 1)
         XCTAssertEqual(RemoteOSKind.detect("Ubuntu Linux").terminalShell, 3)
+
+        let terminal = ANSITerminal()
+        terminal.feed("C:\\>")
+        XCTAssertEqual(terminal.grid[0][0].character, "C")
+        XCTAssertEqual(terminal.grid[0][3].character, ">")
     }
 
     func testControlAltDeleteEnvelope() throws {
@@ -685,6 +832,46 @@ final class SessionInputProtocolTests: XCTestCase {
         XCTAssertEqual(frame["payload"]["payload"]["conv"].string, "0")
         XCTAssertEqual(frame["payload"]["payload"]["command"]["type"].int, 65558)
         XCTAssertEqual(frame["payload"]["payload"]["command"]["command"]["type"].int, -1061158876)
+    }
+
+    func testElevationAndRunHandshakeBuildsStepTwoCommand() throws {
+        let reply = try JSONValue.parse(#"{"type":65558,"command":{"type":-1061158876}}"#)
+        let followUp = try XCTUnwrap(ElevationAndRun.followUpCommand(from: reply))
+        XCTAssertEqual(followUp["type"] as? Int, -1061158876)
+        let step2 = try encodedSession(subplane: 4, payload: SessionMessages.asyncCommand(conv: "1", command: followUp))
+        XCTAssertEqual(step2["payload"]["payload"]["type"].int, 524288)
+        XCTAssertEqual(step2["payload"]["payload"]["conv"].string, "1")
+        XCTAssertEqual(step2["payload"]["payload"]["command"]["type"].int, -1061158876)
+        XCTAssertTrue(ElevationAndRun.isElevationRequired(try JSONValue.parse(#"{"type":-421134336}"#)))
+        XCTAssertTrue(ElevationAndRun.isError(try JSONValue.parse(#"{"type":-286392320}"#)))
+        XCTAssertNil(ElevationAndRun.followUpCommand(from: try JSONValue.parse(#"{"type":-421134336}"#)))
+    }
+
+    func testMouseCoordinateMappingAndJSONEncoding() throws {
+        let mapped = MouseMapping.canvasPoint(inImage: CGPoint(x: 100.4, y: 200.6), displaySize: CGSize(width: 1920, height: 1080))
+        XCTAssertEqual(mapped, CGPoint(x: 100, y: 201))
+        XCTAssertNil(MouseMapping.canvasPoint(inImage: CGPoint(x: 10, y: 10), displaySize: .zero))
+        XCTAssertNil(MouseMapping.canvasPoint(inImage: CGPoint(x: CGFloat.nan, y: 10), displaySize: CGSize(width: 100, height: 100)))
+
+        let clamped = MouseMapping.clampLocal(x: -4, y: 5000, width: 1920, height: 1080)
+        XCTAssertEqual(clamped.x, 0)
+        XCTAssertEqual(clamped.y, 1079)
+        let absolute = MouseMapping.absolute(localX: 10, localY: 20, originX: 1920, originY: 0)
+        XCTAssertEqual(absolute.x, 1930)
+        XCTAssertEqual(absolute.y, 20)
+
+        let trackpadMove = try encodedSession(subplane: 0, payload: SessionMessages.mouseMove(x: absolute.x, y: absolute.y))
+        XCTAssertEqual(trackpadMove["payload"]["payload"]["point"]["x"].int, 1930)
+        XCTAssertEqual(trackpadMove["payload"]["payload"]["point"]["y"].int, 20)
+
+        let directClick = try encodedSession(
+            subplane: 0,
+            payload: SessionMessages.mouseButton(down: true, button: 1024, native: 0, x: 100, y: 201)
+        )
+        XCTAssertEqual(directClick["payload"]["payload"]["type"].int, 131074)
+        XCTAssertEqual(directClick["payload"]["payload"]["nativebutton"].int, 0)
+        XCTAssertEqual(directClick["payload"]["payload"]["point"]["x"].int, 100)
+        XCTAssertEqual(directClick["payload"]["payload"]["point"]["y"].int, 201)
     }
 
     private func encodedSession(subplane: Int, payload: [String: Any]) throws -> JSONValue {

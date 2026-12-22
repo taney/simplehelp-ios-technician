@@ -7,6 +7,23 @@ struct NativeTerminalView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(statusPill)
+                    .font(.caption2.monospaced())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.secondary.opacity(0.25), in: Capsule())
+                Spacer()
+                Button("Restart Shell") {
+                    session.restartTerminal()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color.black.opacity(0.85))
+
             GeometryReader { proxy in
                 let cols = max(Int(proxy.size.width / (terminal.fontSize * 0.62)), 20)
                 let rows = max(Int(proxy.size.height / (terminal.fontSize * 1.25)), 8)
@@ -64,7 +81,15 @@ struct NativeTerminalView: View {
             )
             .opacity(0.01)
         )
-        .onAppear { keyboardVisible = true }
+        .onAppear {
+            keyboardVisible = true
+            session.startTerminalIfNeeded()
+        }
+    }
+
+    private var statusPill: String {
+        let shell = session.terminalShell == 0 ? session.osKind.terminalShell : session.terminalShell
+        return "shell=\(shell) · \(session.terminalBytesReceived) bytes"
     }
 
     private func termKey(_ title: String, action: @escaping () -> Void) -> some View {

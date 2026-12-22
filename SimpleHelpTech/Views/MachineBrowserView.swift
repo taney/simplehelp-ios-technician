@@ -30,22 +30,26 @@ struct MachineBrowserView: View {
                     }
                 }
             }
-            ForEach(sections) { section in
-                Section {
+            ForEach(visibleRows) { row in
+                switch row {
+                case .folder(let node):
                     Button {
-                        toggle(section.path)
+                        toggle(node.path)
                     } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: isExpanded(section.path) ? "chevron.down" : "chevron.right")
+                            Color.clear.frame(width: CGFloat(node.depth) * 16)
+                            Image(systemName: isExpanded(node.path) ? "chevron.down" : "chevron.right")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 12)
-                            Text(section.title)
+                            Image(systemName: "folder.fill")
+                                .foregroundStyle(.secondary)
+                            Text(node.title)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(2)
                             Spacer()
-                            Text(section.badge)
+                            Text(node.badge)
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
@@ -54,22 +58,19 @@ struct MachineBrowserView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-
-                    if isExpanded(section.path) {
-                        ForEach(section.machines) { machine in
-                            MachineRow(
-                                machine: machine,
-                                onConnect: {
-                                    selectedMachine = machine
-                                    model.connect(to: machine)
-                                },
-                                onDetails: {
-                                    selectedMachine = machine
-                                    inspectorMachine = machine
-                                }
-                            )
+                case .machine(let machine, let depth):
+                    MachineRow(
+                        machine: machine,
+                        onConnect: {
+                            selectedMachine = machine
+                            model.connect(to: machine)
+                        },
+                        onDetails: {
+                            selectedMachine = machine
+                            inspectorMachine = machine
                         }
-                    }
+                    )
+                    .padding(.leading, CGFloat(depth) * 16)
                 }
             }
         }
@@ -107,12 +108,16 @@ struct MachineBrowserView: View {
         MachineGrouping.filteredMachines(model.console.machines, search: search, onlineOnly: onlineOnly)
     }
 
-    private var sections: [MachineGroupSection] {
-        MachineGrouping.sections(from: filteredMachines)
+    private var tree: [MachineGroupNode] {
+        MachineGrouping.tree(from: filteredMachines)
     }
 
     private var matchingPaths: Set<String> {
-        Set(sections.map(\.path))
+        Set(MachineGrouping.allPaths(in: tree))
+    }
+
+    private var visibleRows: [MachineBrowserRow] {
+        MachineGrouping.visibleRows(nodes: tree, collapsed: collapsedGroups, search: search, matchingPaths: matchingPaths)
     }
 
     private func isExpanded(_ path: String) -> Bool {
@@ -134,7 +139,7 @@ struct MachineBrowserView: View {
     }
 
     private func collapseAll() {
-        collapsedGroups = Set(MachineGrouping.sections(from: model.console.machines).map(\.path))
+        collapsedGroups = Set(MachineGrouping.allPaths(in: MachineGrouping.tree(from: model.console.machines)))
         MachineGrouping.saveCollapsedPaths(collapsedGroups)
     }
 
@@ -146,7 +151,7 @@ struct MachineBrowserView: View {
             return
         }
         guard !groupsInitialized else { return }
-        collapsedGroups = MachineGrouping.defaultCollapsedPaths(for: MachineGrouping.sections(from: model.console.machines))
+        collapsedGroups = MachineGrouping.defaultCollapsedPaths(for: MachineGrouping.tree(from: model.console.machines))
         MachineGrouping.saveCollapsedPaths(collapsedGroups)
         groupsInitialized = true
     }

@@ -67,25 +67,16 @@ struct SessionHostView: View {
             let wide = proxy.size.width >= 900 || horizontalSizeClass == .regular
             ZStack(alignment: .topTrailing) {
                 Color.black.ignoresSafeArea()
-                if session.splitTerminal && wide {
-                    HStack(spacing: 0) {
-                        canvasStack
-                        NativeTerminalView(session: session, terminal: session.terminal)
-                            .frame(width: proxy.size.width * 0.42)
-                    }
-                } else if session.showTerminal {
-                    NativeTerminalView(session: session, terminal: session.terminal)
-                } else {
-                    canvasStack
-                }
+                    .allowsHitTesting(false)
+                sessionContent(size: proxy.size, wide: wide)
 
                 floatingPill(wide: wide)
                     .padding(.top, 10)
                     .padding(.trailing, 10)
+                    .frame(maxWidth: min(proxy.size.width - 16, 640), alignment: .trailing)
                     .opacity(hudDimmed ? 0.28 : 1)
-                    .onTapGesture { bumpHUD() }
 
-                if session.framebufferImage == nil && !session.needsMachinePassword {
+                if session.framebufferImage == nil && !session.needsMachinePassword && session.layoutMode == .desktop {
                     connectingOverlay
                 }
 
@@ -107,22 +98,48 @@ struct SessionHostView: View {
         }
     }
 
+    @ViewBuilder
+    private func sessionContent(size: CGSize, wide: Bool) -> some View {
+        switch session.layoutMode {
+        case .split:
+            if wide {
+                HStack(spacing: 0) {
+                    canvasStack
+                    NativeTerminalView(session: session, terminal: session.terminal)
+                        .frame(width: size.width * 0.42)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    canvasStack
+                    NativeTerminalView(session: session, terminal: session.terminal)
+                        .frame(height: size.height * 0.42)
+                }
+            }
+        case .terminal:
+            NativeTerminalView(session: session, terminal: session.terminal)
+        case .desktop:
+            canvasStack
+        }
+    }
+
     private var canvasStack: some View {
         ZStack(alignment: .bottom) {
             RemoteCanvasView(session: session, fitToken: fitToken, oneToOneToken: oneToOneToken)
                 .ignoresSafeArea()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             KeyboardCaptureView(session: session, modifiers: $modifiers, terminalMode: false, wantsFocus: showKeyboard)
                 .frame(width: 1, height: 1)
                 .opacity(0.02)
+                .allowsHitTesting(false)
             if showKeyboard {
                 accessoryBar
             }
         }
-        .simultaneousGesture(TapGesture().onEnded { bumpHUD() })
     }
 
     private func floatingPill(wide: Bool) -> some View {
         VStack(alignment: .trailing, spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 pillButton(session.inputMode == .trackpad ? "Trackpad" : "Touch", session.inputMode == .trackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") {
                     session.inputMode = session.inputMode == .trackpad ? .direct : .trackpad
@@ -134,27 +151,38 @@ struct SessionHostView: View {
                 }
                 pillButton("Fit", "arrow.up.left.and.arrow.down.right") { fitToken += 1 }
                 pillButton("1:1", "1.magnifyingglass") { oneToOneToken += 1 }
+                pillButton(session.layoutMode == .terminal ? "Desktop" : "Terminal", "terminal") {
+                    if session.layoutMode == .terminal {
+                        session.showDesktop()
+                    } else {
+                        session.openTerminal()
+                    }
+                }
+                pillButton(session.layoutMode == .split ? "Unsplit" : "Split", "rectangle.split.2x1") {
+                    if session.layoutMode == .split {
+                        session.showDesktop()
+                    } else {
+                        session.openSplitTerminal()
+                    }
+                }
                 Menu {
                     Button("Clipboard") { showClipboard = true }
                     Button("Ctrl+Alt+Del") {
                         session.sendCAD()
                         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
                     }
-                    Button(session.showTerminal ? "Show Desktop" : "Terminal") {
-                        if session.showTerminal {
-                            session.showTerminal = false
+                    Button(session.layoutMode == .terminal ? "Show Desktop" : "Terminal") {
+                        if session.layoutMode == .terminal {
+                            session.showDesktop()
                         } else {
                             session.openTerminal()
                         }
                     }
-                    if wide {
-                        Button(session.splitTerminal ? "Exit Split" : "Split Desktop + Terminal") {
-                            session.splitTerminal.toggle()
-                            if session.splitTerminal {
-                                session.openTerminal()
-                            } else {
-                                session.showTerminal = false
-                            }
+                    Button(session.layoutMode == .split ? "Exit Split" : "Split Desktop + Terminal") {
+                        if session.layoutMode == .split {
+                            session.showDesktop()
+                        } else {
+                            session.openSplitTerminal()
                         }
                     }
                     if session.displays.count > 1 {
@@ -174,13 +202,16 @@ struct SessionHostView: View {
                 }
             }
             .padding(8)
+            }
+            .frame(height: 44)
             .background(.ultraThinMaterial, in: Capsule())
 
-            Text(session.machineTitle.isEmpty ? session.status : session.machineTitle)
+            Text(session.cadStatus.isEmpty ? (session.machineTitle.isEmpty ? session.status : session.machineTitle) : session.cadStatus)
                 .font(.caption2)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(.ultraThinMaterial, in: Capsule())
+                .allowsHitTesting(false)
         }
     }
 

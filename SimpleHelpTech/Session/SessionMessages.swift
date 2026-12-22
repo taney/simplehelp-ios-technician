@@ -77,3 +77,49 @@ enum SessionMessages {
         ["type": SHMsg.asyncCommand, "conv": conv, "command": command]
     }
 }
+
+enum ElevationAndRun {
+    static func followUpCommand(from response: JSONValue) -> [String: Any]? {
+        guard response["type"].int == SHMsg.requestElevationAndRun else { return nil }
+        guard let object = response["command"].object else { return nil }
+        return object.mapValues { $0.foundationObject() }
+    }
+
+    static func isElevationRequired(_ response: JSONValue) -> Bool {
+        response["type"].int == SHMsg.errorElevationRequired
+    }
+
+    static func isError(_ response: JSONValue) -> Bool {
+        response["type"].int == SHMsg.error
+    }
+}
+
+enum MouseMapping {
+    static func clampLocal(x: Int, y: Int, width: Int, height: Int) -> (x: Int, y: Int) {
+        let maxX = max(width - 1, 0)
+        let maxY = max(height - 1, 0)
+        return (min(max(x, 0), maxX), min(max(y, 0), maxY))
+    }
+
+    static func absolute(localX: Int, localY: Int, originX: Int, originY: Int) -> (x: Int, y: Int) {
+        (localX + originX, localY + originY)
+    }
+
+    static func canvasPoint(inImage point: CGPoint, displaySize: CGSize) -> CGPoint? {
+        guard displaySize.width > 1, displaySize.height > 1 else { return nil }
+        guard point.x.isFinite, point.y.isFinite else { return nil }
+        let clamped = clampLocal(
+            x: Int(point.x.rounded()),
+            y: Int(point.y.rounded()),
+            width: Int(displaySize.width),
+            height: Int(displaySize.height)
+        )
+        return CGPoint(x: clamped.x, y: clamped.y)
+    }
+}
+
+enum SessionLayoutMode: String, Equatable {
+    case desktop
+    case terminal
+    case split
+}

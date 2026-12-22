@@ -23,6 +23,44 @@ struct MachineGroupSection: Identifiable, Equatable {
     }
 }
 
+struct MachineGroupNode: Identifiable, Equatable {
+    var path: String
+    var name: String
+    var depth: Int
+    var machines: [RemoteMachine]
+    var children: [MachineGroupNode]
+
+    var id: String { path.isEmpty ? "__ungrouped__" : path }
+
+    var title: String {
+        path.isEmpty ? "Ungrouped" : name
+    }
+
+    var onlineCount: Int {
+        machines.filter(\.online).count + children.reduce(0) { $0 + $1.onlineCount }
+    }
+
+    var totalCount: Int {
+        machines.count + children.reduce(0) { $0 + $1.totalCount }
+    }
+
+    var badge: String {
+        "\(onlineCount) / \(totalCount)"
+    }
+}
+
+enum MachineBrowserRow: Identifiable, Equatable {
+    case folder(MachineGroupNode)
+    case machine(RemoteMachine, depth: Int)
+
+    var id: String {
+        switch self {
+        case .folder(let node): return "folder:\(node.id)"
+        case .machine(let machine, _): return "machine:\(machine.machineID)"
+        }
+    }
+}
+
 enum MachineGrouping {
     static let ungroupedPath = ""
     static let collapsedDefaultsKey = "settings.collapsedMachineGroups"
@@ -46,27 +84,91 @@ enum MachineGrouping {
         }
     }
 
-    static func sections(from machines: [RemoteMachine]) -> [MachineGroupSection] {
-        var buckets: [String: [RemoteMachine]] = [:]
-        for machine in machines {
-            let path = normalizedPath(machine)
-            buckets[path, default: []].append(machine)
+    static func pathComponents(_ machine: RemoteMachine) -> [String] {
+        var parts: [String] = []
+        for group in machine.groups {
+            let split = group
+                .split(separator: "/", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            parts.append(contentsOf: split)
         }
-        let grouped = buckets.keys
-            .filter { $0 != ungroupedPath }
-            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-            .map { MachineGroupSection(path: $0, machines: buckets[$0] ?? []) }
-        if let ungrouped = buckets[ungroupedPath], !ungrouped.isEmpty {
-            return grouped + [MachineGroupSection(path: ungroupedPath, machines: ungrouped)]
-        }
-        return grouped
+        return parts
     }
 
     static func normalizedPath(_ machine: RemoteMachine) -> String {
-        let parts = machine.groups
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return parts.joined(separator: " / ")
+        pathComponents(machine).joined(separator: " / ")
+    }
+
+    static func tree(from machines: [RemoteMachine]) -> [MachineGroupNode] {
+        var roots: [String: MutableNode] = [:]
+        var ungrouped: [RemoteMachine] = []
+        for machine in machines {
+            let parts = pathComponents(machine)
+            if parts.isEmpty {
+                ungrouped.append(machine)
+                continue
+            }
+            insert(machine, parts: parts, into: &roots, parentPath: "", depth: 0)
+        }
+        var nodes = roots.values
+            .map { $0.freeze() }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        if !ungrouped.isEmpty {
+            nodes.append(
+                MachineGroupNode(
+                    path: ungroupedPath,
+                    name: "Ungrouped",
+                    depth: 0,
+                    machines: ungrouped,
+                    children: []
+                )
+            )
+        }
+        return nodes
+    }
+
+    static func sections(from machines: [RemoteMachine]) -> [MachineGroupSection] {
+        flattenLeaves(tree(from: machines)).map { node in
+            MachineGroupSection(path: node.path, machines: collectMachines(node))
+        }
+    }
+
+    static func allPaths(in nodes: [MachineGroupNode]) -> [String] {
+        nodes.flatMap { node in [node.path] + allPaths(in: node.children) }
+    }
+
+    static func ancestorPaths(of path: String) -> [String] {
+        let parts = path.split(separator: "/").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard parts.count > 1 else { return [] }
+        return (1..<parts.count).map { parts.prefix($0).joined(separator: " / ") }
+    }
+
+    static func visibleRows(
+        nodes: [MachineGroupNode],
+        collapsed: Set<String>,
+        search: String,
+        matchingPaths: Set<String>
+    ) -> [MachineBrowserRow] {
+        var rows: [MachineBrowserRow] = []
+        for node in nodes {
+            rows.append(.folder(node))
+            if isExpanded(path: node.path, collapsed: collapsed, search: search, matchingPaths: matchingPaths) {
+                for machine in node.machines {
+                    rows.append(.machine(machine, depth: node.depth + 1))
+                }
+                rows.append(contentsOf: visibleRows(nodes: node.children, collapsed: collapsed, search: search, matchingPaths: matchingPaths))
+            }
+        }
+        return rows
+    }
+
+    static func defaultCollapsedPaths(for nodes: [MachineGroupNode]) -> Set<String> {
+        let paths = allPaths(in: nodes)
+        if nodes.count > 8 || paths.count > 8 {
+            return Set(paths)
+        }
+        return []
     }
 
     static func defaultCollapsedPaths(for sections: [MachineGroupSection]) -> Set<String> {
@@ -83,7 +185,7 @@ enum MachineGrouping {
         matchingPaths: Set<String>
     ) -> Bool {
         if !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return matchingPaths.contains(path)
+            return matchingPaths.contains(path) || matchingPaths.contains(where: { $0.hasPrefix(path + " / ") || path.isEmpty && !$0.isEmpty })
         }
         return !collapsed.contains(path)
     }
@@ -96,5 +198,56 @@ enum MachineGrouping {
     static func saveCollapsedPaths(_ paths: Set<String>, defaults: UserDefaults = .standard) {
         defaults.set(true, forKey: initializedDefaultsKey)
         defaults.set(Array(paths).sorted(), forKey: collapsedDefaultsKey)
+    }
+
+    private static func insert(
+        _ machine: RemoteMachine,
+        parts: [String],
+        into nodes: inout [String: MutableNode],
+        parentPath: String,
+        depth: Int
+    ) {
+        guard let name = parts.first else { return }
+        let path = parentPath.isEmpty ? name : "\(parentPath) / \(name)"
+        var node = nodes[path] ?? MutableNode(path: path, name: name, depth: depth)
+        if parts.count == 1 {
+            node.machines.append(machine)
+        } else {
+            insert(machine, parts: Array(parts.dropFirst()), into: &node.children, parentPath: path, depth: depth + 1)
+        }
+        nodes[path] = node
+    }
+
+    private static func flattenLeaves(_ nodes: [MachineGroupNode]) -> [MachineGroupNode] {
+        nodes.flatMap { node -> [MachineGroupNode] in
+            if node.children.isEmpty { return [node] }
+            let nested = flattenLeaves(node.children)
+            if node.machines.isEmpty { return nested }
+            return [node] + nested
+        }
+    }
+
+    private static func collectMachines(_ node: MachineGroupNode) -> [RemoteMachine] {
+        node.machines + node.children.flatMap(collectMachines)
+    }
+
+    private struct MutableNode {
+        var path: String
+        var name: String
+        var depth: Int
+        var machines: [RemoteMachine] = []
+        var children: [String: MutableNode] = [:]
+
+        func freeze() -> MachineGroupNode {
+            MachineGroupNode(
+                path: path,
+                name: name,
+                depth: depth,
+                machines: machines,
+                children: children.values
+                    .map { $0.freeze() }
+                    .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            )
+        }
     }
 }

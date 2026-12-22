@@ -46,6 +46,17 @@ final class ANSITerminal: ObservableObject {
     func feed(_ text: String) {
         pending += text
         parse()
+        objectWillChange.send()
+    }
+
+    func reset() {
+        pending = ""
+        cursorRow = 0
+        cursorCol = 0
+        currentFG = .green
+        currentBG = .black
+        clear()
+        objectWillChange.send()
     }
 
     private func parse() {

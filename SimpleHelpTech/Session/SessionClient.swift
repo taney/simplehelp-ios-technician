@@ -38,7 +38,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private var autoSubmittedMachinePassword = false
     @Published var showTerminal = false
     @Published var splitTerminal = false
+    @Published var layoutMode: SessionLayoutMode = .desktop
     @Published var inputMode: SessionInputMode = .trackpad
+    @Published var cursor = CGPoint(x: 40, y: 40)
+    @Published var terminalBytesReceived = 0
+    @Published var terminalShell = 0
+    @Published var cadStatus = ""
     @Published var clipboardText = ""
     @Published var isTerminated = false
     @Published var connectionFailed = false
@@ -47,7 +52,6 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     let framebuffer = Framebuffer()
     let terminal = ANSITerminal()
-    var cursor = CGPoint(x: 40, y: 40)
     private var lastMoveLog = Date.distantPast
     private var terminalStarted = false
     private var superKeyLatched = false
@@ -88,8 +92,16 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         setupComplete = false
         receivedMachineDetails = false
         terminalStarted = false
+        terminalBytesReceived = 0
+        terminalShell = 0
+        cadStatus = ""
         superKeyLatched = false
+        layoutMode = .desktop
+        showTerminal = false
+        splitTerminal = false
         conv = 0
+        asyncConv = 0
+        asyncHandlers.removeAll()
         pending.removeAll()
         let socket = WebTechSocket(
             url: settings.websocketURL,
@@ -140,22 +152,27 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendMouseMove(x: Int, y: Int) {
-        let local = clampLocal(x: x, y: y)
-        cursor = CGPoint(x: local.x, y: local.y)
-        let absolute = absolutePoint(local)
+        guard let mapped = mappedMousePoint(x: x, y: y) else {
+            DiagnosticsLog.shared.log("mouse", "MOVE skipped; canvas bounds not ready x=\(x) y=\(y)")
+            return
+        }
+        cursor = CGPoint(x: mapped.localX, y: mapped.localY)
+        let payload = SessionMessages.mouseMove(x: mapped.remoteX, y: mapped.remoteY)
         if Date().timeIntervalSince(lastMoveLog) > 0.25 {
             lastMoveLog = Date()
-            DiagnosticsLog.shared.log("mouse", "MOVE canvas=\(local.x),\(local.y) remote=\(absolute.x),\(absolute.y)")
+            logMouse("MOVE", payload: payload, localX: mapped.localX, localY: mapped.localY)
         }
-        Task { try? await sendSession(subplane: 0, payload: SessionMessages.mouseMove(x: absolute.x, y: absolute.y)) }
+        Task { try? await sendSession(subplane: 0, payload: payload) }
     }
 
     func sendMouseButton(down: Bool, button: Int, native: Int, x: Int, y: Int) {
-        let local = clampLocal(x: x, y: y)
-        cursor = CGPoint(x: local.x, y: local.y)
-        let absolute = absolutePoint(local)
-        let payload = SessionMessages.mouseButton(down: down, button: button, native: native, x: absolute.x, y: absolute.y)
-        DiagnosticsLog.shared.log("mouse", "\(down ? "DOWN" : "UP") button=\(button) nativebutton=\(native) remote=\(absolute.x),\(absolute.y)")
+        guard let mapped = mappedMousePoint(x: x, y: y) else {
+            DiagnosticsLog.shared.log("mouse", "\(down ? "DOWN" : "UP") skipped; canvas bounds not ready x=\(x) y=\(y)")
+            return
+        }
+        cursor = CGPoint(x: mapped.localX, y: mapped.localY)
+        let payload = SessionMessages.mouseButton(down: down, button: button, native: native, x: mapped.remoteX, y: mapped.remoteY)
+        logMouse(down ? "DOWN" : "UP", payload: payload, localX: mapped.localX, localY: mapped.localY)
         Task { try? await sendSession(subplane: 0, payload: payload) }
     }
 
@@ -177,14 +194,21 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendCAD() {
+        cadStatus = "Requesting Ctrl+Alt+Del…"
         Task {
-            let conv = String(asyncConv)
-            asyncConv += 1
-            let payload = SessionMessages.cad(conv: conv)
-            if let text = try? JSONDict.string(PlaneMultiplexer.wrapSession(subplane: 4, payload: payload)) {
-                note("CAD outbound \(text)")
+            await sendAsync(
+                command: [
+                    "type": SHMsg.requestElevationAndRun,
+                    "command": ["type": SHMsg.commandDoControlAltDelete]
+                ]
+            ) { [weak self] response in
+                self?.handleElevationAndRun(response)
             }
-            try? await sendSession(subplane: 4, payload: payload)
+            if let last = progressLog.last {
+                note("CAD step 1 sent; waiting for elevation reply. last=\(last)")
+            } else {
+                note("CAD step 1 REQUEST_ELEVATION_AND_RUN sent")
+            }
         }
     }
 
@@ -215,8 +239,34 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func openTerminal() {
+        layoutMode = .terminal
         showTerminal = true
+        splitTerminal = false
         startTerminalIfNeeded()
+        note("Layout terminal")
+    }
+
+    func openSplitTerminal() {
+        layoutMode = .split
+        showTerminal = true
+        splitTerminal = true
+        startTerminalIfNeeded()
+        note("Layout split desktop+terminal")
+    }
+
+    func showDesktop() {
+        layoutMode = .desktop
+        showTerminal = false
+        splitTerminal = false
+        note("Layout desktop")
+    }
+
+    func restartTerminal() {
+        terminalStarted = false
+        terminalBytesReceived = 0
+        terminal.reset()
+        startTerminalIfNeeded()
+        note("Restarting terminal shell")
     }
 
     func sendClipboard(paste: Bool) {
@@ -235,25 +285,34 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     func sendTerminal(_ data: String) {
         startTerminalIfNeeded()
+        guard setupComplete, terminalStarted else {
+            note("TERMINAL_COMMAND skipped; waiting for SOCKET_PASSWORDOK")
+            return
+        }
         let payload = SessionMessages.terminalCommand(data)
-        note("TERMINAL_COMMAND \(data.debugDescription)")
+        logTerminal("out", payload: payload)
         Task { try? await sendSession(subplane: 5, payload: payload) }
     }
 
     func resizeTerminal(rows: Int, cols: Int) {
         terminal.resize(rows: rows, cols: cols)
+        guard setupComplete, terminalStarted else { return }
         let payload = SessionMessages.terminalWinSize(rows: terminal.rows, cols: terminal.cols)
-        note("TERMINAL_WIN_SIZE rows=\(terminal.rows) cols=\(terminal.cols)")
+        logTerminal("out", payload: payload)
         Task { try? await sendSession(subplane: 5, payload: payload) }
     }
 
     func startTerminalIfNeeded() {
-        guard setupComplete else { return }
+        guard setupComplete else {
+            note("TERMINAL_NEW deferred until SOCKET_PASSWORDOK")
+            return
+        }
         let shell = osKind.terminalShell
+        terminalShell = shell
         if !terminalStarted {
             terminalStarted = true
             let payload = SessionMessages.terminalNew(shell: shell)
-            note("TERMINAL_NEW shell=\(shell) os=\(osKind.rawValue)")
+            logTerminal("out", payload: payload)
             Task { try? await sendSession(subplane: 5, payload: payload) }
         }
         resizeTerminal(rows: terminal.rows, cols: terminal.cols)
@@ -428,7 +487,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         try? await sendSession(subplane: 0, payload: user.basicTechUser)
         setupComplete = true
         status = "Connected"
-        note("Session setup complete; requesting screen")
+        note("Session setup complete after SOCKET_PASSWORDOK; requesting screen")
         try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenContinuous, "continuousSend": true])
         releaseModifiers()
         startTerminalIfNeeded()
@@ -500,7 +559,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func handleAsync(_ payload: JSONValue) {
-        note("ASYNC inbound type=\(payload["type"].int ?? 0) conv=\(payload["conv"].string ?? "")")
+        note("ASYNC inbound type=\(payload["type"].int ?? 0) conv=\(payload["conv"].string ?? "") commandType=\(payload["command"]["type"].int ?? 0)")
         if payload["type"].int == SHMsg.commandSessionInfo || payload["machineTitle"].string != nil {
             machineTitle = payload["machineTitle"].string ?? machineTitle
             hostname = payload["hostname"].string ?? hostname
@@ -510,22 +569,57 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         if payload["type"].int == SHMsg.waylandCaptureWarning {
             status = "Wayland capture warning"
         }
-        if let conv = payload["conv"].string, let command = payload["command"].object {
-            asyncHandlers[conv]?(JSONValue.object(command))
-            asyncHandlers.removeValue(forKey: conv)
+        if let conv = payload["conv"].string {
+            let command = payload["command"]
+            if let handler = asyncHandlers.removeValue(forKey: conv) {
+                handler(command.object == nil ? payload : command)
+            }
+        }
+    }
+
+    private func handleElevationAndRun(_ response: JSONValue) {
+        note("CAD elevation reply type=\(response["type"].int ?? 0)")
+        if let command = ElevationAndRun.followUpCommand(from: response) {
+            cadStatus = "Sending Ctrl+Alt+Del"
+            Task {
+                await sendAsync(command: command)
+                cadStatus = "Ctrl+Alt+Del sent"
+                note("CAD step 2 command type=\(command["type"] as? Int ?? 0)")
+            }
+        } else if ElevationAndRun.isElevationRequired(response) {
+            cadStatus = "Elevation required"
+            status = "Elevation required for Ctrl+Alt+Del"
+            note("CAD ERROR_ELEVATION_REQUIRED")
+        } else if ElevationAndRun.isError(response) {
+            cadStatus = "Ctrl+Alt+Del failed"
+            note("CAD ERROR type=\(response["type"].int ?? 0)")
+        } else {
+            cadStatus = "Ctrl+Alt+Del reply \(response["type"].int ?? 0)"
+            note("CAD unexpected reply type=\(response["type"].int ?? 0)")
         }
     }
 
     private var asyncHandlers: [String: (JSONValue) -> Void] = [:]
 
     private func handleTerminal(_ payload: JSONValue) {
-        note("TERMINAL inbound type=\(payload["type"].int ?? 0)")
+        logTerminal("in", json: payload)
         if payload["type"].int == SHMsg.terminalOutput {
-            let data = payload["data"].string ?? payload["dataString"].string ?? ""
+            let data = terminalOutputString(payload)
             if !data.isEmpty {
+                terminalBytesReceived += data.utf8.count
                 terminal.feed(data)
             }
         }
+    }
+
+    private func terminalOutputString(_ payload: JSONValue) -> String {
+        if let text = payload["data"].string, !text.isEmpty { return text }
+        if let text = payload["dataString"].string, !text.isEmpty { return text }
+        if let bytes = payload["data"].array {
+            let values = bytes.compactMap(\.int).map { UInt8(truncatingIfNeeded: $0) }
+            return String(decoding: values, as: UTF8.self)
+        }
+        return ""
     }
 
     private func requestGrab() async {
@@ -550,7 +644,11 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         let conv = String(asyncConv)
         asyncConv += 1
         if let handler { asyncHandlers[conv] = handler }
-        try? await sendSession(subplane: 4, payload: SessionMessages.asyncCommand(conv: conv, command: command))
+        let payload = SessionMessages.asyncCommand(conv: conv, command: command)
+        if let text = try? JSONDict.string(PlaneMultiplexer.wrapSession(subplane: 4, payload: payload)) {
+            note("ASYNC outbound \(text)")
+        }
+        try? await sendSession(subplane: 4, payload: payload)
     }
 
     private func sendSession(subplane: Int, payload: [String: Any]) async throws {
@@ -563,16 +661,31 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
     }
 
-    private func clampLocal(x: Int, y: Int) -> (x: Int, y: Int) {
-        guard let display = selectedDisplay else { return (x, y) }
-        let localX = min(max(x, 0), max(display.logicalBounds.width - 1, 0))
-        let localY = min(max(y, 0), max(display.logicalBounds.height - 1, 0))
-        return (localX, localY)
+    private func mappedMousePoint(x: Int, y: Int) -> (localX: Int, localY: Int, remoteX: Int, remoteY: Int)? {
+        let width = selectedDisplay?.logicalBounds.width ?? framebuffer.width
+        let height = selectedDisplay?.logicalBounds.height ?? framebuffer.height
+        guard width > 1, height > 1 else { return nil }
+        let local = MouseMapping.clampLocal(x: x, y: y, width: width, height: height)
+        let originX = selectedDisplay?.logicalBounds.x ?? 0
+        let originY = selectedDisplay?.logicalBounds.y ?? 0
+        let remote = MouseMapping.absolute(localX: local.x, localY: local.y, originX: originX, originY: originY)
+        return (local.x, local.y, remote.x, remote.y)
     }
 
-    private func absolutePoint(_ local: (x: Int, y: Int)) -> (x: Int, y: Int) {
-        guard let display = selectedDisplay else { return local }
-        return (local.x + display.logicalBounds.x, local.y + display.logicalBounds.y)
+    private func logMouse(_ kind: String, payload: [String: Any], localX: Int, localY: Int) {
+        let wrapped = PlaneMultiplexer.wrapSession(subplane: 0, payload: payload)
+        let json = (try? JSONDict.string(wrapped)) ?? "\(payload)"
+        DiagnosticsLog.shared.log("mouse", "\(kind) canvas=\(localX),\(localY) json=\(json)")
+    }
+
+    private func logTerminal(_ direction: String, payload: [String: Any]) {
+        let wrapped = PlaneMultiplexer.wrapSession(subplane: 5, payload: payload)
+        let json = (try? JSONDict.string(wrapped)) ?? "\(payload)"
+        note("TERMINAL \(direction) \(json)")
+    }
+
+    private func logTerminal(_ direction: String, json payload: JSONValue) {
+        note("TERMINAL \(direction) type=\(payload["type"].int ?? 0) bytes=\((payload["data"].string ?? payload["dataString"].string ?? "").utf8.count)")
     }
 
     private func publishFramebuffer() {
