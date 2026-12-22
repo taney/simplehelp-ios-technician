@@ -126,19 +126,32 @@ enum SessionLayoutMode: String, Equatable {
 
 enum SessionChrome {
     static let expandedToolbarHeight: CGFloat = 92
-    static let collapsedHandleSize = CGSize(width: 148, height: 36)
+    static let collapsedHandleSize = CGSize(width: 52, height: 36)
+    static let collapsedMenuSize = CGSize(width: 92, height: 36)
 
     static func exclusionRect(in size: CGSize, expanded: Bool) -> CGRect {
+        exclusionRects(in: size, expanded: expanded).first ?? .zero
+    }
+
+    static func exclusionRects(in size: CGSize, expanded: Bool) -> [CGRect] {
         if expanded {
-            return CGRect(x: 0, y: 0, width: size.width, height: min(expandedToolbarHeight, size.height))
+            return [CGRect(x: 0, y: 0, width: size.width, height: min(expandedToolbarHeight, size.height))]
         }
+        let menu = collapsedMenuSize
         let handle = collapsedHandleSize
-        return CGRect(
-            x: max(size.width - handle.width - 12, 0),
-            y: 8,
-            width: handle.width,
-            height: handle.height
-        )
+        return [
+            CGRect(x: 8, y: 8, width: menu.width, height: menu.height),
+            CGRect(
+                x: max(size.width - handle.width - 12, 0),
+                y: 8,
+                width: handle.width,
+                height: handle.height
+            )
+        ]
+    }
+
+    static func excludes(_ point: CGPoint, in size: CGSize, expanded: Bool) -> Bool {
+        exclusionRects(in: size, expanded: expanded).contains { $0.contains(point) }
     }
 
     static func pointerHotspotOrigin(for tip: CGPoint) -> CGPoint {

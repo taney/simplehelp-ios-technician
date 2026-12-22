@@ -5,7 +5,7 @@ struct RemoteCanvasView: UIViewRepresentable {
     @ObservedObject var session: SessionClient
     var fitToken: Int
     var oneToOneToken: Int
-    var chromeExclusion: CGRect
+    var chromeExclusions: [CGRect]
     @Environment(\.displayScale) private var displayScale
 
     func makeUIView(context: Context) -> RemoteCanvasContainer {
@@ -19,7 +19,7 @@ struct RemoteCanvasView: UIViewRepresentable {
         uiView.session = session
         uiView.inputMode = session.inputMode
         uiView.displayScale = displayScale
-        uiView.chromeExclusion = chromeExclusion
+        uiView.chromeExclusions = chromeExclusions
         uiView.isUserInteractionEnabled = true
         let displaySize = session.selectedDisplay?.logicalBounds.cgSize
             ?? CGSize(width: session.framebuffer.width, height: session.framebuffer.height)
@@ -46,7 +46,7 @@ struct RemoteCanvasView: UIViewRepresentable {
 final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     weak var session: SessionClient?
     var displayScale: CGFloat = 2
-    var chromeExclusion: CGRect = .zero
+    var chromeExclusions: [CGRect] = []
     var inputMode: SessionInputMode = .trackpad {
         didSet { applyInputMode() }
     }
@@ -149,7 +149,7 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if chromeExclusion.contains(point) {
+        if chromeExclusions.contains(where: { $0.contains(point) }) {
             return nil
         }
         return super.hitTest(point, with: event)
@@ -449,7 +449,7 @@ final class CanvasTouchOverlay: UIView {
     weak var container: RemoteCanvasContainer?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if container?.chromeExclusion.contains(point) == true {
+        if container?.chromeExclusions.contains(where: { $0.contains(point) }) == true {
             return nil
         }
         return super.hitTest(point, with: event)

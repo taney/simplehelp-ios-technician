@@ -60,11 +60,11 @@ struct SessionHostView: View {
     var body: some View {
         GeometryReader { proxy in
             let wide = proxy.size.width >= 900 || horizontalSizeClass == .regular
-            let chromeExclusion = SessionChrome.exclusionRect(in: proxy.size, expanded: toolbarExpanded)
+            let chromeExclusions = SessionChrome.exclusionRects(in: proxy.size, expanded: toolbarExpanded)
             ZStack {
                 Color.black.ignoresSafeArea()
                     .allowsHitTesting(false)
-                sessionContent(size: proxy.size, wide: wide, chromeExclusion: chromeExclusion)
+                sessionContent(size: proxy.size, wide: wide, chromeExclusions: chromeExclusions)
 
                 if session.framebufferImage == nil && !session.needsMachinePassword && session.layoutMode == .desktop {
                     connectingOverlay
@@ -74,11 +74,15 @@ struct SessionHostView: View {
                     passwordSheet
                 }
             }
-            .overlay(alignment: .topTrailing) {
-                sessionToolbar(wide: wide, width: proxy.size.width)
-                    .padding(.top, 10)
-                    .padding(.trailing, 10)
-                    .zIndex(10)
+            .overlay(alignment: .top) {
+                HStack(alignment: .top, spacing: 8) {
+                    menuButton
+                    Spacer(minLength: 8)
+                    sessionToolbar(wide: wide, width: max(proxy.size.width - 118, 180))
+                }
+                .padding(.top, 10)
+                .padding(.horizontal, 10)
+                .zIndex(10)
             }
         }
         .statusBarHidden(true)
@@ -115,12 +119,12 @@ struct SessionHostView: View {
     }
 
     @ViewBuilder
-    private func sessionContent(size: CGSize, wide: Bool, chromeExclusion: CGRect) -> some View {
+    private func sessionContent(size: CGSize, wide: Bool, chromeExclusions: [CGRect]) -> some View {
         switch session.layoutMode {
         case .split:
             let widths = SessionChrome.splitWidths(total: size.width, ratio: splitRatio)
             HStack(spacing: 0) {
-                canvasStack(chromeExclusion: chromeExclusion)
+                canvasStack(chromeExclusions: chromeExclusions)
                     .frame(width: widths.desktop)
                 splitDivider(totalWidth: size.width)
                 NativeTerminalView(session: session, terminal: session.terminal, compact: true)
@@ -129,13 +133,13 @@ struct SessionHostView: View {
         case .terminal:
             NativeTerminalView(session: session, terminal: session.terminal)
         case .desktop:
-            canvasStack(chromeExclusion: chromeExclusion)
+            canvasStack(chromeExclusions: chromeExclusions)
         }
     }
 
-    private func canvasStack(chromeExclusion: CGRect) -> some View {
+    private func canvasStack(chromeExclusions: [CGRect]) -> some View {
         ZStack(alignment: .bottom) {
-            RemoteCanvasView(session: session, fitToken: fitToken, oneToOneToken: oneToOneToken, chromeExclusion: chromeExclusion)
+            RemoteCanvasView(session: session, fitToken: fitToken, oneToOneToken: oneToOneToken, chromeExclusions: chromeExclusions)
                 .ignoresSafeArea()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             KeyboardCaptureView(session: session, modifiers: $modifiers, terminalMode: false, wantsFocus: showKeyboard)
@@ -153,31 +157,32 @@ struct SessionHostView: View {
         if toolbarExpanded {
             floatingPill(wide: wide, width: width)
         } else {
-            HStack(spacing: 8) {
-                Button {
-                    showMainMenu = true
-                } label: {
-                    Label("Menu", systemImage: "line.3.horizontal")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open main menu")
-                Button {
-                    bumpHUD()
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.body.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Show session toolbar")
+            Button {
+                bumpHUD()
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.body.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show session toolbar")
         }
+    }
+
+    private var menuButton: some View {
+        Button {
+            showMainMenu = true
+        } label: {
+            Label("Menu", systemImage: "line.3.horizontal")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open main menu")
     }
 
     private func floatingPill(wide: Bool, width: CGFloat) -> some View {
@@ -192,7 +197,7 @@ struct SessionHostView: View {
                         session.sendCAD()
                         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
                     }
-                    pillButton("Menu", "line.3.horizontal") { showMainMenu = true }
+                    pillButton("Clipboard", "doc.on.clipboard") { showClipboard = true }
                     pillButton(fitMode ? "Fit" : "Zoom", fitMode ? "arrow.up.left.and.arrow.down.right" : "plus.magnifyingglass") {
                         if fitMode {
                             oneToOneToken += 1
@@ -266,7 +271,7 @@ struct SessionHostView: View {
                 }
                 .padding(8)
             }
-            .frame(maxWidth: min(width - 16, 640), maxHeight: 44)
+            .frame(maxWidth: min(width, 640), maxHeight: 44)
             .background(.ultraThinMaterial, in: Capsule())
 
             Text(session.cadStatus.isEmpty ? (session.machineTitle.isEmpty ? session.status : session.machineTitle) : session.cadStatus)
