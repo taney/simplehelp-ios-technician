@@ -4,7 +4,7 @@ import Observation
 @MainActor
 @Observable
 final class SettingsStore {
-    static let defaultServerURL = "https://hpconnect.me"
+    nonisolated static let defaultServerURL = "https://hpconnect.me"
 
     var serverURL: String {
         didSet { UserDefaults.standard.set(serverURL, forKey: "settings.serverURL") }
@@ -57,7 +57,7 @@ final class SettingsStore {
         rememberMachinePassword = defaults.object(forKey: "settings.rememberMachinePassword") as? Bool ?? true
     }
 
-    static func normalize(_ raw: String) -> URL? {
+    nonisolated static func normalize(_ raw: String) -> URL? {
         var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.isEmpty { value = defaultServerURL }
         if !value.contains("://") { value = "https://\(value)" }
