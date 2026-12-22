@@ -87,22 +87,58 @@ enum MachineGrouping {
     static func pathComponents(_ machine: RemoteMachine) -> [String] {
         var parts: [String] = []
         for group in machine.groups {
-            let split = group
-                .split(separator: "/", omittingEmptySubsequences: false)
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-            parts.append(contentsOf: split)
+            parts.append(contentsOf: splitGroupPath(group))
         }
         return parts
+    }
+
+    static func splitGroupPath(_ raw: String) -> [String] {
+        raw.replacingOccurrences(of: "\\", with: "/")
+            .split(separator: "/", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 
     static func normalizedPath(_ machine: RemoteMachine) -> String {
         pathComponents(machine).joined(separator: " / ")
     }
 
+    static let allGroups = "All Groups"
+    static let allSubgroups = "All Sub-groups"
+    static let rootSubgroup = "(root)"
+
     static func groupFilterOptions(from machines: [RemoteMachine]) -> [String] {
-        let paths = allPaths(in: tree(from: machines)).filter { !$0.isEmpty }
-        return ["All Groups"] + paths
+        topLevelGroups(from: machines)
+    }
+
+    static func topLevelGroups(from machines: [RemoteMachine]) -> [String] {
+        let names = Set(machines.compactMap { pathComponents($0).first })
+        return [allGroups] + names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    static func subgroupOptions(in group: String, from machines: [RemoteMachine]) -> [String] {
+        let selected = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !selected.isEmpty, selected != allGroups else { return [] }
+        let nested = Set(machines.compactMap { machine -> String? in
+            let parts = pathComponents(machine)
+            guard parts.first == selected, parts.count > 1 else { return nil }
+            return parts.dropFirst().joined(separator: " / ")
+        })
+        let folders = nested.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        if folders.isEmpty {
+            return [rootSubgroup]
+        }
+        return [allSubgroups, rootSubgroup] + folders
+    }
+
+    static func defaultSubgroup(in group: String, from machines: [RemoteMachine]) -> String {
+        let options = subgroupOptions(in: group, from: machines)
+        if options.contains(allSubgroups) { return allSubgroups }
+        return options.first ?? rootSubgroup
+    }
+
+    static func stableOptions(previous: [String], next: [String]) -> [String] {
+        previous == next ? previous : next
     }
 
     static func machines(
@@ -110,11 +146,25 @@ enum MachineGrouping {
         inGroup group: String,
         search: String
     ) -> [RemoteMachine] {
-        let selected = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        machines(machines, group: group, subgroup: allSubgroups, search: search)
+    }
+
+    static func machines(
+        _ machines: [RemoteMachine],
+        group: String,
+        subgroup: String,
+        search: String
+    ) -> [RemoteMachine] {
+        let selectedGroup = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selectedSubgroup = subgroup.trimmingCharacters(in: .whitespacesAndNewlines)
         let scoped = machines.filter { machine in
-            if selected.isEmpty || selected == "All Groups" { return true }
-            let path = normalizedPath(machine)
-            return path == selected || path.hasPrefix(selected + " / ")
+            if selectedGroup.isEmpty || selectedGroup == allGroups { return true }
+            let parts = pathComponents(machine)
+            guard parts.first == selectedGroup else { return false }
+            if selectedSubgroup.isEmpty || selectedSubgroup == allSubgroups { return true }
+            if selectedSubgroup == rootSubgroup { return parts.count == 1 }
+            let relative = parts.dropFirst().joined(separator: " / ")
+            return relative == selectedSubgroup || relative.hasPrefix(selectedSubgroup + " / ")
         }
         return filteredMachines(scoped, search: search, onlineOnly: false)
     }

@@ -6,7 +6,7 @@ The app is built for iPhone Duo. CI compiles with **Xcode 27.1** and the **`ipho
 
 Protocol notes live in [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md).
 
-Current marketing version: **2.0.13**.
+Current marketing version: **2.0.14**.
 
 ## Requirements
 
@@ -55,7 +55,7 @@ No third-party Swift packages are used.
 
 - Lists tools with `POST /api/v1/tools/list` and `Authorization: Bearer <token>`.
 - Runs a tool on the connected machine over the session `COMMAND_RUN_TOOLBOX_ITEM` path, and from the console tab with headless `/api/v1/tools/run` plus status/output polling.
-- Target picker has the same nested group filter as Machines, machine search, and online-first status.
+- Target picker uses searchable Group and Sub-group sheets. Paths split on `\` or `/`, with `All Sub-groups` and `(root)` filters, machine search, and online-first status. The open picker keeps its scroll position across background machine-list refreshes.
 - If no Integration API token is configured, Toolbox asks you to add one in Settings instead of calling a missing `/tools/list` route.
 
 ## Setup
@@ -134,6 +134,10 @@ If these repository secrets are present, the workflow also builds and attaches a
 - `IOS_PROVISION_BASE64`
 
 ## Changelog
+
+### v2.0.14
+- Toolbox Group, Sub-group, and Machine pickers open searchable sheets so background refreshes no longer reset scroll position.
+- Group paths split on `\` or `/` into a top-level Group and Sub-group, including `(root)` and `All Sub-groups`.
 
 ### v2.0.13
 - Toolbox lists and runs tools through `/api/v1/tools/*` with the Integration API Bearer token.

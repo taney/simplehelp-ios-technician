@@ -156,37 +156,30 @@ struct ToolboxBrowserView: View {
     @State private var selectedMachineID: String = ""
     @State private var machineSearch = ""
     @State private var showSettings = false
+    @State private var picker: ToolboxPicker?
+    @State private var cachedGroups: [String] = [MachineGrouping.allGroups]
+    @State private var cachedSubgroups: [String] = []
     @AppStorage("toolbox.selectedGroup") private var selectedGroup = "All Groups"
+    @AppStorage("toolbox.selectedSubgroup") private var selectedSubgroup = "All Sub-groups"
+
+    private enum ToolboxPicker: String, Identifiable {
+        case group, subgroup, machine
+        var id: String { rawValue }
+    }
 
     var body: some View {
         let _ = model.consoleTick
         List {
             if machineID == nil {
                 Section("Target") {
-                    Picker("Group", selection: $selectedGroup) {
-                        ForEach(groupOptions, id: \.self) { group in
-                            Text(group).tag(group)
-                        }
+                    pickerRow("Group", value: selectedGroup) { picker = .group }
+                    if selectedGroup != MachineGrouping.allGroups {
+                        pickerRow("Sub-group", value: selectedSubgroup) { picker = .subgroup }
                     }
                     TextField("Search machines", text: $machineSearch)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Picker("Machine", selection: $selectedMachineID) {
-                        Text("Choose a machine").tag("")
-                        ForEach(filteredTargetMachines) { machine in
-                            HStack {
-                                Circle()
-                                    .fill(machine.online ? Color.green : Color.secondary)
-                                    .frame(width: 8, height: 8)
-                                Text(machine.displayName)
-                                Spacer()
-                                Text(machine.online ? "Online" : "Offline")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .tag(machine.machineID)
-                        }
-                    }
+                    pickerRow("Machine", value: selectedMachineLabel) { picker = .machine }
                 }
             }
             if !model.hasIntegrationAPIToken {
@@ -244,11 +237,42 @@ struct ToolboxBrowserView: View {
         .navigationTitle("Toolbox")
         .refreshable { await model.reloadToolbox() }
         .task {
+            refreshCachedFilters()
             syncSelectedMachine()
             await model.reloadToolbox()
         }
+        .onChange(of: model.console.machines.map { MachineGrouping.normalizedPath($0) }) { _, _ in
+            refreshCachedFilters()
+        }
         .onChange(of: selectedGroup) { _, _ in
+            selectedSubgroup = MachineGrouping.defaultSubgroup(in: selectedGroup, from: model.console.machines)
+            refreshCachedFilters()
             syncSelectedMachine()
+        }
+        .onChange(of: selectedSubgroup) { _, _ in
+            syncSelectedMachine()
+        }
+        .onChange(of: machineSearch) { _, _ in
+            syncSelectedMachine()
+        }
+        .sheet(item: $picker) { kind in
+            switch kind {
+            case .group:
+                SearchableOptionSheet(title: "Group", options: cachedGroups, selection: selectedGroup) { choice in
+                    selectedGroup = choice
+                    picker = nil
+                }
+            case .subgroup:
+                SearchableOptionSheet(title: "Sub-group", options: cachedSubgroups, selection: selectedSubgroup) { choice in
+                    selectedSubgroup = choice
+                    picker = nil
+                }
+            case .machine:
+                SearchableMachineSheet(machines: filteredTargetMachines, selection: selectedMachineID) { choice in
+                    selectedMachineID = choice
+                    picker = nil
+                }
+            }
         }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
@@ -263,13 +287,47 @@ struct ToolboxBrowserView: View {
         }
     }
 
-    private var groupOptions: [String] {
-        let options = MachineGrouping.groupFilterOptions(from: model.console.machines)
-        return options.contains(selectedGroup) ? options : options + [selectedGroup]
+    private var selectedMachineLabel: String {
+        filteredTargetMachines.first(where: { $0.machineID == selectedMachineID })?.displayName ?? "Choose a machine"
     }
 
     private var filteredTargetMachines: [RemoteMachine] {
-        MachineGrouping.machines(model.console.machines, inGroup: selectedGroup, search: machineSearch)
+        MachineGrouping.machines(
+            model.console.machines,
+            group: selectedGroup,
+            subgroup: selectedGroup == MachineGrouping.allGroups ? MachineGrouping.allSubgroups : selectedSubgroup,
+            search: machineSearch
+        )
+    }
+
+    private func pickerRow(_ title: String, value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).foregroundStyle(.white)
+                Spacer()
+                Text(value)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+        }
+    }
+
+    private func refreshCachedFilters() {
+        cachedGroups = MachineGrouping.stableOptions(
+            previous: cachedGroups,
+            next: MachineGrouping.topLevelGroups(from: model.console.machines)
+        )
+        cachedSubgroups = MachineGrouping.stableOptions(
+            previous: cachedSubgroups,
+            next: MachineGrouping.subgroupOptions(in: selectedGroup, from: model.console.machines)
+        )
+        if selectedGroup != MachineGrouping.allGroups,
+           !cachedSubgroups.contains(selectedSubgroup) {
+            selectedSubgroup = MachineGrouping.defaultSubgroup(in: selectedGroup, from: model.console.machines)
+        }
     }
 
     private func syncSelectedMachine() {
@@ -278,5 +336,100 @@ struct ToolboxBrowserView: View {
             return
         }
         selectedMachineID = filteredTargetMachines.first(where: \.online)?.machineID ?? ""
+    }
+}
+
+private struct SearchableOptionSheet: View {
+    let title: String
+    let options: [String]
+    let selection: String
+    var onChoose: (String) -> Void
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(filtered, id: \.self) { option in
+                Button {
+                    onChoose(option)
+                    dismiss()
+                } label: {
+                    HStack {
+                        Text(option).foregroundStyle(.white)
+                        Spacer()
+                        if option == selection {
+                            Image(systemName: "checkmark").foregroundStyle(.white)
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color(red: 0.09, green: 0.11, blue: 0.15))
+            .navigationTitle(title)
+            .searchable(text: $query, prompt: "Search \(title.lowercased())")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(Color(red: 0.09, green: 0.11, blue: 0.15))
+        .preferredColorScheme(.dark)
+    }
+
+    private var filtered: [String] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return options }
+        return options.filter { $0.localizedCaseInsensitiveContains(trimmed) }
+    }
+}
+
+private struct SearchableMachineSheet: View {
+    let machines: [RemoteMachine]
+    let selection: String
+    var onChoose: (String) -> Void
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(filtered) { machine in
+                Button {
+                    onChoose(machine.machineID)
+                    dismiss()
+                } label: {
+                    HStack {
+                        Circle()
+                            .fill(machine.online ? Color.green : Color.secondary)
+                            .frame(width: 8, height: 8)
+                        Text(machine.displayName).foregroundStyle(.white)
+                        Spacer()
+                        Text(machine.online ? "Online" : "Offline")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.7))
+                        if machine.machineID == selection {
+                            Image(systemName: "checkmark").foregroundStyle(.white)
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color(red: 0.09, green: 0.11, blue: 0.15))
+            .navigationTitle("Machine")
+            .searchable(text: $query, prompt: "Search machines")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(Color(red: 0.09, green: 0.11, blue: 0.15))
+        .preferredColorScheme(.dark)
+    }
+
+    private var filtered: [RemoteMachine] {
+        MachineGrouping.filteredMachines(machines, search: query, onlineOnly: false)
     }
 }

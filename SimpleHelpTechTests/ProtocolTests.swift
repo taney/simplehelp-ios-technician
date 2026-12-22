@@ -1154,20 +1154,63 @@ final class ToolboxAPIAndGroupFilterTests: XCTestCase {
             RemoteMachine(machineID: "SG_2", name: "Laptop", online: false, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["CWDL - CWDL CPAs"], hostname: "lap", wanIP: ""),
             RemoteMachine(machineID: "SG_3", name: "Other", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Other"], hostname: "other", wanIP: "")
         ]
-        let options = MachineGrouping.groupFilterOptions(from: machines)
-        XCTAssertEqual(options.first, "All Groups")
-        XCTAssertTrue(options.contains("CWDL - CWDL CPAs"))
-        XCTAssertTrue(options.contains("CWDL - CWDL CPAs / Servers"))
+        let options = MachineGrouping.topLevelGroups(from: machines)
+        XCTAssertEqual(options, ["All Groups", "CWDL - CWDL CPAs", "Other"])
+        XCTAssertEqual(
+            MachineGrouping.subgroupOptions(in: "CWDL - CWDL CPAs", from: machines),
+            ["All Sub-groups", "(root)", "Servers"]
+        )
 
-        let servers = MachineGrouping.machines(machines, inGroup: "CWDL - CWDL CPAs / Servers", search: "")
+        let servers = MachineGrouping.machines(machines, group: "CWDL - CWDL CPAs", subgroup: "Servers", search: "")
         XCTAssertEqual(servers.map(\.machineID), ["SG_1"])
 
-        let parent = MachineGrouping.machines(machines, inGroup: "CWDL - CWDL CPAs", search: "")
+        let root = MachineGrouping.machines(machines, group: "CWDL - CWDL CPAs", subgroup: "(root)", search: "")
+        XCTAssertEqual(root.map(\.machineID), ["SG_2"])
+
+        let parent = MachineGrouping.machines(machines, group: "CWDL - CWDL CPAs", subgroup: "All Sub-groups", search: "")
         XCTAssertEqual(parent.map(\.machineID), ["SG_1", "SG_2"])
         XCTAssertTrue(parent[0].online)
 
-        let searched = MachineGrouping.machines(machines, inGroup: "All Groups", search: "Other")
+        let searched = MachineGrouping.machines(machines, group: "All Groups", subgroup: "All Sub-groups", search: "Other")
         XCTAssertEqual(searched.map(\.machineID), ["SG_3"])
+    }
+
+    func testBackslashSubgroupsAndStableGroupDiffing() {
+        let machines = [
+            RemoteMachine(machineID: "SG_A", name: "AZ-PC", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Advisent\\AZ"], hostname: "az", wanIP: ""),
+            RemoteMachine(machineID: "SG_B", name: "Office-PC", online: false, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Advisent\\Office"], hostname: "office", wanIP: ""),
+            RemoteMachine(machineID: "SG_C", name: "HQ", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Advisent"], hostname: "hq", wanIP: ""),
+            RemoteMachine(machineID: "SG_D", name: "Encino", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["HOUSE Automotive\\Encino\\Front"], hostname: "encino", wanIP: "")
+        ]
+        XCTAssertEqual(MachineGrouping.pathComponents(machines[0]), ["Advisent", "AZ"])
+        XCTAssertEqual(MachineGrouping.pathComponents(machines[3]), ["HOUSE Automotive", "Encino", "Front"])
+        XCTAssertEqual(
+            MachineGrouping.subgroupOptions(in: "Advisent", from: machines),
+            ["All Sub-groups", "(root)", "AZ", "Office"]
+        )
+        XCTAssertEqual(
+            MachineGrouping.subgroupOptions(in: "HOUSE Automotive", from: machines),
+            ["All Sub-groups", "(root)", "Encino / Front"]
+        )
+        XCTAssertEqual(MachineGrouping.defaultSubgroup(in: "Advisent", from: machines), "All Sub-groups")
+        XCTAssertEqual(
+            MachineGrouping.machines(machines, group: "Advisent", subgroup: "(root)", search: "").map(\.machineID),
+            ["SG_C"]
+        )
+        XCTAssertEqual(
+            MachineGrouping.machines(machines, group: "HOUSE Automotive", subgroup: "Encino", search: "").map(\.machineID),
+            ["SG_D"]
+        )
+
+        let first = MachineGrouping.topLevelGroups(from: machines)
+        let same = MachineGrouping.stableOptions(previous: first, next: MachineGrouping.topLevelGroups(from: machines))
+        XCTAssertEqual(same, first)
+        let changed = machines + [
+            RemoteMachine(machineID: "SG_E", name: "Lab", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Demo Lab"], hostname: "lab", wanIP: "")
+        ]
+        let next = MachineGrouping.stableOptions(previous: first, next: MachineGrouping.topLevelGroups(from: changed))
+        XCTAssertTrue(next.contains("Demo Lab"))
+        XCTAssertNotEqual(next, first)
     }
 }
 
