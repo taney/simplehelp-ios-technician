@@ -103,6 +103,13 @@ struct LoginView: View {
                 }
                 Task { await model.prepareLogin() }
             }
+            .safeAreaInset(edge: .bottom) {
+                Text(AppVersion.label)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 6)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

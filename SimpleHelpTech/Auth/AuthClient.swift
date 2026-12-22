@@ -11,6 +11,15 @@ final class AuthClient {
         self.keychain = keychain
     }
 
+    static func makeRequest(url: URL, method: String, body: Data?) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("close", forHTTPHeaderField: "Connection")
+        request.httpBody = body
+        return request
+    }
+
     func status() async throws -> AuthStatus {
         let json = try await get("/auth/v1/account/status")
         return AuthStatus(code: json["code"].int ?? 0)
@@ -28,12 +37,16 @@ final class AuthClient {
         let json = try await post("/auth/v1/account/login", body: AuthPayloads.login(username: username, password: password))
         let result = parseLogin(json)
         persistSession(from: result.sessionToken)
+        await logLoginFlags(result)
         return result
     }
 
     func startMFA() async throws -> MFAChallenge {
+        await log("Calling startMFA")
         let json = try await post("/auth/v1/account/mfa", body: AuthPayloads.mfaStart())
-        return parseMFA(json)
+        let challenge = parseMFA(json)
+        await log("MFA challenge type=\(challenge.type)")
+        return challenge
     }
 
     func submitMFA(code: String) async throws -> LoginResult {
@@ -43,6 +56,7 @@ final class AuthClient {
         }
         let result = parseLogin(json)
         persistSession(from: result.sessionToken ?? json["sessionToken"].string)
+        await logLoginFlags(result)
         return result
     }
 
@@ -53,6 +67,7 @@ final class AuthClient {
         }
         let result = parseLogin(json)
         persistSession(from: result.sessionToken)
+        await logLoginFlags(result)
         return result
     }
 
@@ -125,23 +140,70 @@ final class AuthClient {
         guard let url = URL(string: serverURL.absoluteString + path) else {
             throw AuthError.invalidServer
         }
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let body {
-            request.httpBody = try JSONDict.encode(body)
-        }
+        let encodedBody = try body.map { try JSONDict.encode($0) }
+        let request = Self.makeRequest(url: url, method: method, body: encodedBody)
+
         do {
-            let (data, response) = try await session.data(for: request)
-            if let http = response as? HTTPURLResponse, http.statusCode == 401 {
-                throw AuthError.rejected
-            }
-            if data.isEmpty { return .object([:]) }
-            return try JSONValue.parse(data)
+            return try await perform(request, method: method, path: path, session: session)
         } catch let error as AuthError {
             throw error
         } catch {
-            throw AuthError.transport(error.localizedDescription)
+            if shouldRetry(error) {
+                await log("Retrying \(method) \(path) after \(describe(error))")
+                let fresh = CookieSession.makeFreshURLSession()
+                defer { fresh.finishTasksAndInvalidate() }
+                do {
+                    return try await perform(request, method: method, path: path, session: fresh)
+                } catch let retryError as AuthError {
+                    throw retryError
+                } catch let retryError {
+                    await logError(error: retryError)
+                    throw AuthError.transport(describe(retryError))
+                }
+            }
+            await logError(error: error)
+            throw AuthError.transport(describe(error))
+        }
+    }
+
+    private func perform(_ request: URLRequest, method: String, path: String, session: URLSession) async throws -> JSONValue {
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        await log("\(method) \(path) -> \(status)")
+        if status == 401 {
+            throw AuthError.rejected
+        }
+        if data.isEmpty { return .object([:]) }
+        return try JSONValue.parse(data)
+    }
+
+    private func shouldRetry(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        guard nsError.domain == NSURLErrorDomain else { return false }
+        return nsError.code == URLError.networkConnectionLost.rawValue
+            || nsError.code == URLError.cannotParseResponse.rawValue
+    }
+
+    private func describe(_ error: Error) -> String {
+        let nsError = error as NSError
+        return "\(error.localizedDescription) [\(nsError.domain) \(nsError.code)]"
+    }
+
+    private func logLoginFlags(_ result: LoginResult) async {
+        await log(
+            "emailMFA=\(result.emailMFARequired) appMFA=\(result.appMFARequired) setupMFA=\(result.mfaSetupSecret != nil) pwdReset=\(result.passwordResetRequired) hasToken=\(result.sessionToken != nil || currentSessionToken() != nil)"
+        )
+    }
+
+    private func log(_ message: String) async {
+        await MainActor.run {
+            DiagnosticsLog.shared.log("auth", message)
+        }
+    }
+
+    private func logError(error: Error) async {
+        await MainActor.run {
+            DiagnosticsLog.shared.error("auth", describe(error))
         }
     }
 }

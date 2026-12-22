@@ -23,6 +23,14 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section("About") {
+                HStack {
+                    Text("Version")
+                    Spacer()
+                    Text(AppVersion.label)
+                        .foregroundStyle(.secondary)
+                }
+            }
             Section("Diagnostics") {
                 Toggle("Keep protocol diagnostics", isOn: Binding(
                     get: { model.settings.diagnosticsEnabled },

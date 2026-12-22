@@ -131,6 +131,16 @@ final class AuthHandshakePayloadTests: XCTestCase {
     }
 }
 
+final class AuthClientRequestTests: XCTestCase {
+    func testAuthRequestSetsConnectionClose() {
+        let url = URL(string: "https://hpconnect.me/auth/v1/account/login")!
+        let request = AuthClient.makeRequest(url: url, method: "POST", body: Data("{}".utf8))
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Connection"), "close")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+    }
+}
+
 final class WebSocketRequestBuilderTests: XCTestCase {
     func testOriginHeaderUsesHTTPSForDefaultServer() {
         let server = URL(string: "https://hpconnect.me")!

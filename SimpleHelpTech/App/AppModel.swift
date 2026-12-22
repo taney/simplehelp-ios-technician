@@ -51,7 +51,7 @@ final class AppModel {
             }
             loginOptions = (try? await authClient.loginOptions()) ?? []
         } catch {
-            DiagnosticsLog.shared.error("auth", error.localizedDescription)
+            DiagnosticsLog.shared.error("auth", describe(error))
         }
     }
 
@@ -66,6 +66,7 @@ final class AppModel {
             try await handleLoginResult(result, username: username, password: password)
         } catch {
             authError = error.localizedDescription
+            DiagnosticsLog.shared.error("auth", describe(error))
         }
     }
 
@@ -78,6 +79,7 @@ final class AppModel {
             try await handleLoginResult(result, username: keychain.readCredentials()?.username ?? "", password: keychain.readCredentials()?.password ?? "")
         } catch {
             authError = error.localizedDescription
+            DiagnosticsLog.shared.error("auth", describe(error))
         }
     }
 
@@ -94,6 +96,7 @@ final class AppModel {
             try await handleLoginResult(result, username: keychain.readCredentials()?.username ?? "", password: password)
         } catch {
             authError = error.localizedDescription
+            DiagnosticsLog.shared.error("auth", describe(error))
         }
     }
 
@@ -143,7 +146,9 @@ final class AppModel {
             return
         }
         if result.mfaSetupSecret != nil || result.emailMFARequired || result.appMFARequired {
+            DiagnosticsLog.shared.log("auth", "Calling startMFA")
             let challenge = try await authClient.startMFA()
+            DiagnosticsLog.shared.log("auth", "MFA challenge type=\(challenge.type)")
             authStep = .mfa(challenge)
             return
         }
@@ -157,7 +162,13 @@ final class AppModel {
         rebuildClients()
         isAuthenticated = true
         authStep = .credentials
+        DiagnosticsLog.shared.log("auth", "Entering console -> opening WebSocket")
         console.connect()
+    }
+
+    private func describe(_ error: Error) -> String {
+        let nsError = error as NSError
+        return "\(error.localizedDescription) [\(nsError.domain) \(nsError.code)]"
     }
 
     private func rebuildClients() {

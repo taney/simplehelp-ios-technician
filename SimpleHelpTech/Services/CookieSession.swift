@@ -4,13 +4,24 @@ enum CookieSession {
     static let cookieName = "shelp-tc-sessionid"
 
     static func makeURLSession() -> URLSession {
-        let config = URLSessionConfiguration.default
+        URLSession(configuration: makeConfiguration(ephemeral: false))
+    }
+
+    static func makeFreshURLSession() -> URLSession {
+        URLSession(configuration: makeConfiguration(ephemeral: true))
+    }
+
+    private static func makeConfiguration(ephemeral: Bool) -> URLSessionConfiguration {
+        let config = ephemeral ? URLSessionConfiguration.ephemeral : URLSessionConfiguration.default
         config.httpCookieStorage = HTTPCookieStorage.shared
         config.httpCookieAcceptPolicy = .always
         config.httpShouldSetCookies = true
         config.timeoutIntervalForRequest = 30
         config.waitsForConnectivity = true
-        return URLSession(configuration: config)
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpMaximumConnectionsPerHost = 1
+        return config
     }
 
     static func currentToken(for url: URL) -> String? {

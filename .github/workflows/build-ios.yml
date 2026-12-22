@@ -30,6 +30,22 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
+      - name: Stamp build number
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          path = Path("project.yml")
+          text = path.read_text()
+          old = 'CURRENT_PROJECT_VERSION: "2"'
+          new = f'CURRENT_PROJECT_VERSION: "{os.environ["GITHUB_RUN_NUMBER"]}"'
+          if old not in text:
+              raise SystemExit("CURRENT_PROJECT_VERSION stamp target not found")
+          path.write_text(text.replace(old, new, 1))
+          print(new)
+          PY
+
       - name: Generate Xcode project
         run: xcodegen generate
 
@@ -75,17 +91,21 @@ jobs:
             find DerivedData/Build/Products -maxdepth 4 -print
             exit 1
           fi
-          rm -rf Payload SimpleHelpTech-unsigned.ipa
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "${APP_PATH}/Info.plist")"
+          BUILD="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "${APP_PATH}/Info.plist")"
+          IPA_NAME="SimpleHelpTech-v${VERSION}-b${BUILD}-unsigned.ipa"
+          rm -rf Payload "${IPA_NAME}"
           mkdir -p Payload
           cp -R "${APP_PATH}" Payload/SimpleHelpTech.app
-          zip -qry SimpleHelpTech-unsigned.ipa Payload
-          ls -lh SimpleHelpTech-unsigned.ipa
+          zip -qry "${IPA_NAME}" Payload
+          echo "IPA_NAME=${IPA_NAME}" >> "${GITHUB_ENV}"
+          ls -lh "${IPA_NAME}"
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
           name: SimpleHelpTech-unsigned-ipa
-          path: SimpleHelpTech-unsigned.ipa
+          path: SimpleHelpTech-v*-unsigned.ipa
           if-no-files-found: error
 
       - name: Detect signing secrets
@@ -162,18 +182,21 @@ jobs:
             echo "Signed SimpleHelpTech.app was not produced"
             exit 1
           fi
-          rm -rf PayloadSigned SimpleHelpTech-signed.ipa
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "${APP_PATH}/Info.plist")"
+          BUILD="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "${APP_PATH}/Info.plist")"
+          IPA_NAME="SimpleHelpTech-v${VERSION}-b${BUILD}-signed.ipa"
+          rm -rf PayloadSigned "${IPA_NAME}"
           mkdir -p PayloadSigned/Payload
           cp -R "${APP_PATH}" PayloadSigned/Payload/SimpleHelpTech.app
-          (cd PayloadSigned && zip -qry ../SimpleHelpTech-signed.ipa Payload)
-          ls -lh SimpleHelpTech-signed.ipa
+          (cd PayloadSigned && zip -qry "../${IPA_NAME}" Payload)
+          ls -lh "${IPA_NAME}"
 
       - name: Upload signed IPA
         if: steps.signing.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: SimpleHelpTech-signed-ipa
-          path: SimpleHelpTech-signed.ipa
+          path: SimpleHelpTech-v*-signed.ipa
           if-no-files-found: error
 
   release:
@@ -196,8 +219,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            SimpleHelpTech-unsigned.ipa
-            SimpleHelpTech-signed.ipa
+            SimpleHelpTech-v*-unsigned.ipa
+            SimpleHelpTech-v*-signed.ipa
           fail_on_unmatched_files: false
           generate_release_notes: true
         env:

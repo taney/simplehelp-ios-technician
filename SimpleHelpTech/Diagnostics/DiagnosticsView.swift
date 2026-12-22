@@ -6,6 +6,9 @@ struct DiagnosticsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("App") {
+                    labeled("Version", AppVersion.label)
+                }
                 Section("Counters") {
                     labeled("Text in", "\(log.textFramesIn)")
                     labeled("Text out", "\(log.textFramesOut)")
