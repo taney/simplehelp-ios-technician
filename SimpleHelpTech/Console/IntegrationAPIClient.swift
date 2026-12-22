@@ -17,6 +17,7 @@ enum IntegrationAPIError: LocalizedError {
     }
 }
 
+@MainActor
 final class IntegrationAPIClient {
     private let settings: SettingsStore
     private let urlSession: URLSession
