@@ -6,7 +6,7 @@ The app is built for iPhone Duo. CI compiles with **Xcode 27.1** and the **`ipho
 
 Protocol notes live in [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md).
 
-Current marketing version: **2.0.15**.
+Current marketing version: **2.0.16**.
 
 ## Requirements
 
@@ -30,14 +30,20 @@ No third-party Swift packages are used.
 ### Console
 
 - Live Remote Access machine list with nested `/` groups such as `CWDL - CWDL CPAs / Servers`, collapsible folders, search, and online/total badges.
+- **Pinned & Recent** sits at the top of Machines. Pin or unpin with the pin button or a swipe action. Pins and the last eight sessions stay on this iPhone.
 - Tapping an online machine opens a native session immediately.
 - Support queue connect, active session list, and Toolbox tab.
 - Returning from the background reconnects the console socket without a POSIX abort banner.
 
 ### Remote session
 
-- Native remote desktop from `SHWB` and JSON PNG tiles, with multi-monitor switching.
+- Native remote desktop from `SHWB` and JSON PNG tiles. When the remote reports more than one display, the session HUD shows a **Monitor** pill for `Monitor 1`, `Monitor 2`, … and `All`. Switching sends `SCREEN_GRAB` for that display's `logicalBounds`, or the union of every display for All Monitors, then `SCREEN_FORCE_RESEND_ALL`. Zoom and pan are remembered per monitor for the rest of the session.
 - Trackpad and direct-touch input, retina pointer, pinch-to-zoom, and two-finger pan while zoomed. Fit and 1:1 reset the canvas.
+- Bluetooth mice and trackpads can hover, scroll, right-click, and drag. Hardware scroll uses a pan recognizer with scroll events; secondary button presses and pointer context-menu gestures send a remote right-click.
+- Opening the iOS keyboard pans the canvas so the remote cursor stays above the keyboard.
+- A collapsible shortcut bar sits above the keyboard and can be toggled from the HUD. It includes Esc, Tab, Win, Ctrl, Alt, Alt+Tab, Ctrl+Shift+Esc, Win+R, Win+X, Copy, Paste, and F1–F12. Users can hide or reorder keys; the layout is stored in `UserDefaults`.
+- Session HUD quality is **Crisp**, **Balanced**, or **Low-Bandwidth**. Those presets change the WebTech `SCREEN_GRAB` `comp`, `coldepth`, `fil`, and `suggested_delay` fields, and Low-Bandwidth also throttles client framebuffer publishes. A compact latency / FPS pill updates from input-to-frame timing.
+- **Blank Remote Screen** and **Lock Remote Input** are not shown. WebTech defines `COMMAND_BLANK_SCREEN` and `COMMAND_BLOCK_CONTROL`, but the shipped WebTech session client never sends them and server support over that bridge is unverified, so this app does not fake the toggles.
 - Two-step Ctrl+Alt+Del elevation handshake.
 - Native VT100 / ConPTY terminal with measured monospace grid, independent CR/LF handling, and `TERMINAL_WIN_SIZE` updates.
 - Resizable side-by-side Split Screen: desktop on the left, terminal on the right, draggable divider.
@@ -93,7 +99,7 @@ Open the release on the iPhone, download the `.ipa` directly, then sign and inst
 The unsigned IPA can also be signed locally:
 
 ```bash
-unzip SimpleHelpTech-v2.0.15-b<build>-unsigned.ipa
+unzip SimpleHelpTech-v2.0.16-b<build>-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -104,13 +110,17 @@ zip -qry SimpleHelpTech-signed.ipa Payload
 
 These mockups use only fake demo data such as `Acme Corp`, `HQ-DC01`, `Northwind`, and `Demo Lab`.
 
-![Machines list with nested demo groups](docs/screenshots/machines.png)
+![Machines list with Pinned & Recent demo servers](docs/screenshots/machines.png)
+
+![Remote Desktop HUD with Monitor switcher, quality, and shortcut bar](docs/screenshots/session-hud.png)
 
 ![Split Screen with a demo Windows login and PowerShell terminal](docs/screenshots/split-screen.png)
 
 ![Clipboard and Vault sheet with masked demo secrets](docs/screenshots/clipboard-vault.png)
 
-![Toolbox tab with group filter and sample scripts](docs/screenshots/toolbox.png)
+![Multi-machine Toolbox with checklist and sample scripts](docs/screenshots/toolbox.png)
+
+![Settings Appearance Mode and Color Theme picker](docs/screenshots/appearance.png)
 
 ## Tests
 
@@ -119,7 +129,7 @@ xcodegen generate
 xcodebuild -project SimpleHelpTech.xcodeproj -scheme SimpleHelpTech -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, session connect, reconnect, Keychain persistence, nested machine groups, mouse/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed framing, vault storage, Toolbox `/api/v1` request construction, Toolbox group filtering, multi-machine Toolbox selection, bounded batch execution with Retry Failed, and Appearance / theme persistence.
+Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, session connect, reconnect, Keychain persistence, nested machine groups, mouse/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed framing, vault storage, Toolbox `/api/v1` request construction, Toolbox group filtering, multi-machine Toolbox selection, bounded batch execution with Retry Failed, Appearance / theme persistence, monitor switching and per-monitor zoom memory, shortcut-bar persistence, pinned/recent machine ordering, and quality/bandwidth grab settings.
 
 ## GitHub Actions
 
@@ -141,6 +151,13 @@ If these repository secrets are present, the workflow also builds and attaches a
 - `IOS_PROVISION_BASE64`
 
 ## Changelog
+
+### v2.0.16
+- Session HUD gained a Monitor switcher (`Monitor 1`, `Monitor 2`, `All`) with per-monitor zoom and pan memory.
+- Keyboard auto-pan keeps the remote cursor visible, and a customizable shortcut bar adds Esc, Tab, Win, Ctrl, Alt, Alt+Tab, Task Manager, Win+R, Win+X, Copy, Paste, and F1–F12.
+- Bluetooth mouse and trackpad hover, scroll, right-click, and drag are supported on iOS 17+.
+- Machines can be pinned, and a Pinned & Recent section keeps frequent servers one tap away.
+- Crisp / Balanced / Low-Bandwidth quality presets write WebTech `SCREEN_GRAB` parameters, with a live latency / FPS pill. Blank Screen and Lock Input stay hidden because WebTech does not expose those commands.
 
 ### v2.0.15
 - Console Toolbox can run a tool on multiple machines with a checklist, Select All Online, Clear, Include Offline, search, and a sticky Run bar.

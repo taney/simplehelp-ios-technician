@@ -31,6 +31,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     @Published var osName = ""
     @Published var displays: [RemoteDisplay] = []
     @Published var selectedDisplayIndex = 0
+    @Published var monitorChoice: MonitorChoice = .display(0)
+    @Published var quality: SessionQuality = SessionQuality.load()
+    @Published var performance = SessionPerformance()
     @Published var framebufferImage: UIImage?
     @Published var needsMachinePassword = false
     @Published var machinePasswordError = false
@@ -52,7 +55,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     let framebuffer = Framebuffer()
     let terminal = ANSITerminal()
+    let viewportMemory = MonitorViewportMemory()
     private var lastMoveLog = Date.distantPast
+    private var lastFramebufferPublish = Date.distantPast
+    private var pendingFramebufferPublish = false
     private var terminalStarted = false
     private var superKeyLatched = false
 
@@ -61,8 +67,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     var selectedDisplay: RemoteDisplay? {
-        guard displays.indices.contains(selectedDisplayIndex) else { return displays.first }
-        return displays[selectedDisplayIndex]
+        DisplayGeometry.display(for: monitorChoice, in: displays)
+    }
+
+    var monitorChoices: [MonitorChoice] {
+        guard displays.count > 1 else { return displays.isEmpty ? [] : [.display(0)] }
+        return displays.map { .display($0.index) } + [.all]
     }
 
     init(
@@ -82,6 +92,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         self.machineTitle = launch.title
         self.osName = launch.osHint
         self.rememberedMachinePassword = keychain.readMachinePassword(machineID: launch.targetID) ?? ""
+        self.quality = SessionQuality.load()
     }
 
     func connect() {
@@ -99,6 +110,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         layoutMode = .desktop
         showTerminal = false
         splitTerminal = false
+        monitorChoice = .display(0)
+        selectedDisplayIndex = 0
+        viewportMemory.reset()
+        performance = SessionPerformance()
+        lastFramebufferPublish = .distantPast
+        pendingFramebufferPublish = false
         conv = 0
         asyncConv = 0
         asyncHandlers.removeAll()
@@ -141,10 +158,30 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func selectDisplay(_ index: Int) {
-        selectedDisplayIndex = index
+        selectMonitor(.display(index))
+    }
+
+    func selectMonitor(_ choice: MonitorChoice) {
+        let resolved = DisplayGeometry.resolvedChoice(choice, displays: displays)
+        monitorChoice = resolved
+        if case .display(let index) = resolved {
+            selectedDisplayIndex = index
+        }
         guard let display = selectedDisplay else { return }
         framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height)
-        publishFramebuffer()
+        cursor = CGPoint(x: 40, y: 40)
+        publishFramebuffer(force: true)
+        note("Monitor \(resolved.pillTitle) grab=\(display.logicalBounds.width)x\(display.logicalBounds.height) origin=\(display.logicalBounds.x),\(display.logicalBounds.y)")
+        Task {
+            await requestGrab()
+            try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenForceResendAll])
+        }
+    }
+
+    func setQuality(_ next: SessionQuality) {
+        quality = next
+        next.save()
+        note("Session quality \(next.title) delay=\(next.suggestedDelay) comp=\(next.compression)")
         Task {
             await requestGrab()
             try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenForceResendAll])
@@ -157,6 +194,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             return
         }
         cursor = CGPoint(x: mapped.localX, y: mapped.localY)
+        performance.noteInput()
         let payload = SessionMessages.mouseMove(x: mapped.remoteX, y: mapped.remoteY)
         if Date().timeIntervalSince(lastMoveLog) > 0.25 {
             lastMoveLog = Date()
@@ -171,6 +209,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             return
         }
         cursor = CGPoint(x: mapped.localX, y: mapped.localY)
+        performance.noteInput()
         let payload = SessionMessages.mouseButton(down: down, button: button, native: native, x: mapped.remoteX, y: mapped.remoteY)
         logMouse(down ? "DOWN" : "UP", payload: payload, localX: mapped.localX, localY: mapped.localY)
         Task { try? await sendSession(subplane: 0, payload: payload) }
@@ -179,14 +218,108 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     func sendWheel(_ amount: Int) {
         guard amount != 0 else { return }
         DiagnosticsLog.shared.log("mouse", "WHEEL amount=\(amount)")
+        performance.noteInput()
         Task { try? await sendSession(subplane: 0, payload: SessionMessages.mouseWheel(amount)) }
     }
 
     func sendMappedKey(_ vk: Int, pressed: Bool, modifier: Int, andRelease: Bool = false) {
+        performance.noteInput()
         Task { try? await sendSession(subplane: 0, payload: JavaKeyMapper.mappedKeyMessage(javaKeycode: vk, pressed: pressed, modifier: modifier, andRelease: andRelease)) }
     }
 
+    func sendChord(_ steps: [(vk: Int, pressed: Bool, modifier: Int, andRelease: Bool)]) {
+        performance.noteInput()
+        Task {
+            for step in steps {
+                try? await sendSession(
+                    subplane: 0,
+                    payload: JavaKeyMapper.mappedKeyMessage(
+                        javaKeycode: step.vk,
+                        pressed: step.pressed,
+                        modifier: step.modifier,
+                        andRelease: step.andRelease
+                    )
+                )
+            }
+        }
+    }
+
+    func sendShortcut(_ item: ShortcutItem, modifiers: StickyModifiers) {
+        switch item {
+        case .escape:
+            sendMappedKey(JavaKeyMapper.escape, pressed: true, modifier: modifiers.mask, andRelease: true)
+        case .tab:
+            sendMappedKey(JavaKeyMapper.tab, pressed: true, modifier: modifiers.mask, andRelease: true)
+        case .altTab:
+            sendChord([
+                (JavaKeyMapper.alt, true, 0, false),
+                (JavaKeyMapper.tab, true, SHModifier.alt, true),
+                (JavaKeyMapper.alt, false, 0, false)
+            ])
+        case .taskManager:
+            sendChord([
+                (JavaKeyMapper.control, true, 0, false),
+                (JavaKeyMapper.shift, true, SHModifier.ctrl, false),
+                (JavaKeyMapper.escape, true, SHModifier.ctrl | SHModifier.shift, true),
+                (JavaKeyMapper.shift, false, SHModifier.ctrl, false),
+                (JavaKeyMapper.control, false, 0, false)
+            ])
+        case .winR:
+            sendSuperChord(letter: "R")
+        case .winX:
+            sendSuperChord(letter: "X")
+        case .copy:
+            sendClipboardChord(letter: "C")
+            fetchClipboard()
+        case .paste:
+            sendClipboard(paste: true)
+        case .left:
+            sendMappedKey(JavaKeyMapper.left, pressed: true, modifier: modifiers.mask, andRelease: true)
+        case .up:
+            sendMappedKey(JavaKeyMapper.up, pressed: true, modifier: modifiers.mask, andRelease: true)
+        case .down:
+            sendMappedKey(JavaKeyMapper.down, pressed: true, modifier: modifiers.mask, andRelease: true)
+        case .right:
+            sendMappedKey(JavaKeyMapper.right, pressed: true, modifier: modifiers.mask, andRelease: true)
+        case .cad:
+            sendCAD()
+        default:
+            if let vk = ShortcutItem.functionKey(item) {
+                sendMappedKey(vk, pressed: true, modifier: modifiers.mask, andRelease: true)
+            }
+        }
+    }
+
+    private func sendSuperChord(letter: Character) {
+        let vk = ShortcutChord.letterVK(letter)
+        let superVK = osKind.superKeyCode
+        let mask = osKind == .mac ? SHModifier.meta : SHModifier.meta
+        sendChord([
+            (superVK, true, 0, false),
+            (vk, true, mask, true),
+            (superVK, false, 0, false)
+        ])
+    }
+
+    private func sendClipboardChord(letter: Character) {
+        let vk = ShortcutChord.letterVK(letter)
+        if osKind == .mac {
+            sendChord([
+                (JavaKeyMapper.meta, true, 0, false),
+                (vk, true, SHModifier.meta, true),
+                (JavaKeyMapper.meta, false, 0, false)
+            ])
+        } else {
+            sendChord([
+                (JavaKeyMapper.control, true, 0, false),
+                (vk, true, SHModifier.ctrl, true),
+                (JavaKeyMapper.control, false, 0, false)
+            ])
+        }
+    }
+
     func sendUnicode(_ text: String, modifier: Int = 0) {
+        performance.noteInput()
         for scalar in text.unicodeScalars {
             let message = JavaKeyMapper.unicodeKeyMessage(codePoint: Int(scalar.value), pressed: true, modifier: modifier, andRelease: true)
             Task { try? await sendSession(subplane: 0, payload: message) }
@@ -535,10 +668,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         case SHMsg.screenSizePacket:
             displays = DisplayGeometry.parse(payload)
             note("SCREEN_SIZE_PACKET displays=\(displays.count)")
-            if selectedDisplayIndex >= displays.count { selectedDisplayIndex = 0 }
+            monitorChoice = DisplayGeometry.resolvedChoice(monitorChoice, displays: displays)
+            if case .display(let index) = monitorChoice {
+                selectedDisplayIndex = index
+            }
             if let display = selectedDisplay {
                 framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height)
-                publishFramebuffer()
+                publishFramebuffer(force: true)
                 Task { await requestGrab() }
             }
         case SHMsg.screenPacketAsPNG:
@@ -557,7 +693,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             let frame = try SHWBDecoder.decode(data)
             guard let display = selectedDisplay else { return }
             for tile in frame.tiles {
-                framebuffer.draw(tile: tile, display: display)
+                let scale = DisplayGeometry.scaleFactor(forTileX: tile.x, y: tile.y, displays: displays, fallback: display)
+                framebuffer.draw(tile: tile, display: display, scaleFactor: scale)
                 DiagnosticsLog.shared.tilesDrawn += 1
             }
             publishFramebuffer()
@@ -575,7 +712,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             png = decoded
         }
         guard !png.isEmpty else { return }
-        framebuffer.draw(tile: ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display)
+        let scale = DisplayGeometry.scaleFactor(forTileX: x, y: y, displays: displays, fallback: display)
+        framebuffer.draw(tile: ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display, scaleFactor: scale)
         DiagnosticsLog.shared.tilesDrawn += 1
         publishFramebuffer()
     }
@@ -653,20 +791,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     private func requestGrab() async {
         guard let display = selectedDisplay else { return }
-        try? await sendSession(subplane: 1, payload: [
-            "type": SHMsg.screenGrab,
-            "grabArea": [
-                "x": display.logicalBounds.x,
-                "y": display.logicalBounds.y,
-                "width": display.logicalBounds.width,
-                "height": display.logicalBounds.height
-            ],
-            "enc": 3,
-            "fil": 53,
-            "comp": 100,
-            "coldepth": 256,
-            "suggested_delay": 0
-        ])
+        try? await sendSession(subplane: 1, payload: DisplayGeometry.grabPayload(for: display, quality: quality))
     }
 
     private func sendAsync(command: [String: Any], handler: ((JSONValue) -> Void)? = nil) async {
@@ -717,7 +842,24 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         note("TERMINAL \(direction) type=\(payload["type"].int ?? 0) bytes=\((payload["data"].string ?? payload["dataString"].string ?? "").utf8.count)")
     }
 
-    private func publishFramebuffer() {
+    private func publishFramebuffer(force: Bool = false) {
+        let interval = quality.clientPublishInterval
+        if !force, interval > 0, Date().timeIntervalSince(lastFramebufferPublish) < interval {
+            if !pendingFramebufferPublish {
+                pendingFramebufferPublish = true
+                let delay = interval
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(delay))
+                    if self.pendingFramebufferPublish {
+                        self.publishFramebuffer(force: true)
+                    }
+                }
+            }
+            return
+        }
+        pendingFramebufferPublish = false
+        lastFramebufferPublish = Date()
+        performance.noteFrame()
         if let image = framebuffer.image {
             framebufferImage = UIImage(cgImage: image)
         }

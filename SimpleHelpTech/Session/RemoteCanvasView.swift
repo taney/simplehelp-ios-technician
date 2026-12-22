@@ -6,6 +6,7 @@ struct RemoteCanvasView: UIViewRepresentable {
     var fitToken: Int
     var oneToOneToken: Int
     var chromeExclusions: [CGRect]
+    var keyboardOverlap: CGFloat = 0
     @Environment(\.displayScale) private var displayScale
 
     func makeUIView(context: Context) -> RemoteCanvasContainer {
@@ -20,11 +21,26 @@ struct RemoteCanvasView: UIViewRepresentable {
         uiView.inputMode = session.inputMode
         uiView.displayScale = displayScale
         uiView.chromeExclusions = chromeExclusions
+        uiView.keyboardOverlap = keyboardOverlap
         uiView.isUserInteractionEnabled = true
         let displaySize = session.selectedDisplay?.logicalBounds.cgSize
             ?? CGSize(width: session.framebuffer.width, height: session.framebuffer.height)
-        uiView.updateImage(session.framebufferImage, displaySize: displaySize)
-        uiView.updateCursor(session.cursor, visible: session.inputMode == .trackpad)
+        let monitorKey = session.monitorChoice.storageKey
+        if context.coordinator.lastMonitorKey != monitorKey {
+            if let previous = context.coordinator.lastMonitorKey, let choice = MonitorChoice.parse(previous) {
+                session.viewportMemory.save(choice, viewport: uiView.currentViewport())
+            }
+            context.coordinator.lastMonitorKey = monitorKey
+            uiView.updateImage(session.framebufferImage, displaySize: displaySize, resetViewport: false)
+            if let saved = session.viewportMemory.restore(session.monitorChoice) {
+                uiView.applyViewport(saved)
+            } else {
+                uiView.zoomToFit()
+            }
+        } else {
+            uiView.updateImage(session.framebufferImage, displaySize: displaySize, resetViewport: true)
+        }
+        uiView.updateCursor(session.cursor, visible: session.inputMode == .trackpad || uiView.pointerHovering)
         if context.coordinator.lastFit != fitToken {
             context.coordinator.lastFit = fitToken
             uiView.zoomToFit()
@@ -33,6 +49,7 @@ struct RemoteCanvasView: UIViewRepresentable {
             context.coordinator.lastOneToOne = oneToOneToken
             uiView.zoomToOneToOne()
         }
+        uiView.ensureCursorVisibleAboveKeyboard()
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -40,18 +57,22 @@ struct RemoteCanvasView: UIViewRepresentable {
     final class Coordinator {
         var lastFit = 0
         var lastOneToOne = 0
+        var lastMonitorKey: String?
     }
 }
 
-final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, UIPointerInteractionDelegate, UIContextMenuInteractionDelegate {
     weak var session: SessionClient?
     var displayScale: CGFloat = 2
     var chromeExclusions: [CGRect] = []
+    var keyboardOverlap: CGFloat = 0
+    var pointerHovering = false
     var inputMode: SessionInputMode = .trackpad {
         didSet { applyInputMode() }
     }
     private var lastLayoutSize: CGSize = .zero
     private var fitScale: CGFloat = 1
+    private var lastFitMode = true
 
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
@@ -60,14 +81,22 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
     private var displaySize: CGSize = .zero
     private var lastTrackpadPoint: CGPoint?
     private var dragActive = false
+    private var pointerDragActive = false
     private var wheelAccumulator: CGFloat = 0
+    private var hardwareWheelAccumulator: CGFloat = 0
     private var touchBeganAt: Date?
     private var touchBeganPoint: CGPoint?
     private var longPressWork: DispatchWorkItem?
+    private var lastPointerButton: Int = SHMsg.buttonLeft
+    private var lastPointerNative: Int = 0
 
     private lazy var pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
     private lazy var twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTap(_:)))
     private lazy var twoFingerPan = UIPanGestureRecognizer(target: self, action: #selector(handleTwoFingerPan(_:)))
+    private lazy var hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
+    private lazy var hardwareScroll = UIPanGestureRecognizer(target: self, action: #selector(handleHardwareScroll(_:)))
+    private lazy var pointerInteraction = UIPointerInteraction(delegate: self)
+    private lazy var contextMenu = UIContextMenuInteraction(delegate: self)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -104,11 +133,15 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         twoFingerTap.numberOfTouchesRequired = 2
         twoFingerPan.minimumNumberOfTouches = 2
         twoFingerPan.maximumNumberOfTouches = 2
-        for gesture in [pinch, twoFingerTap, twoFingerPan] {
+        hardwareScroll.allowedScrollTypesMask = .all
+        hardwareScroll.maximumNumberOfTouches = 0
+        for gesture in [pinch, twoFingerTap, twoFingerPan, hover, hardwareScroll] {
             gesture.delegate = self
             gesture.cancelsTouchesInView = false
             touchOverlay.addGestureRecognizer(gesture)
         }
+        touchOverlay.addInteraction(pointerInteraction)
+        touchOverlay.addInteraction(contextMenu)
         applyInputMode()
     }
 
@@ -129,7 +162,8 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
                 zoomToFit()
             }
         }
-        updateCursor(session?.cursor ?? .zero, visible: inputMode == .trackpad)
+        updateCursor(session?.cursor ?? .zero, visible: inputMode == .trackpad || pointerHovering)
+        ensureCursorVisibleAboveKeyboard()
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
@@ -138,13 +172,15 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         true
     }
 
-    func updateImage(_ image: UIImage?, displaySize: CGSize) {
+    func updateImage(_ image: UIImage?, displaySize: CGSize, resetViewport: Bool = true) {
         imageView.image = image
         if displaySize.width > 1, displaySize.height > 1, displaySize != self.displaySize {
             self.displaySize = displaySize
             imageView.frame = CGRect(origin: .zero, size: displaySize)
             scrollView.contentSize = displaySize
-            zoomToFit()
+            if resetViewport {
+                zoomToFit()
+            }
         }
     }
 
@@ -165,19 +201,65 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         bringSubviewToFront(touchOverlay)
     }
 
+    func currentViewport() -> CanvasViewport {
+        CanvasViewport(
+            zoomScale: scrollView.zoomScale,
+            offsetX: scrollView.contentOffset.x,
+            offsetY: scrollView.contentOffset.y,
+            fitMode: lastFitMode
+        )
+    }
+
+    func applyViewport(_ viewport: CanvasViewport) {
+        guard displaySize.width > 0, displaySize.height > 0 else { return }
+        lastFitMode = viewport.fitMode
+        if viewport.fitMode || viewport.zoomScale <= 0 {
+            zoomToFit()
+            return
+        }
+        let scale = min(max(viewport.zoomScale, scrollView.minimumZoomScale), scrollView.maximumZoomScale)
+        scrollView.setZoomScale(scale, animated: false)
+        centerContent()
+        let maxX = max(scrollView.contentSize.width - scrollView.bounds.width, 0)
+        let maxY = max(scrollView.contentSize.height - scrollView.bounds.height, 0)
+        scrollView.contentOffset = CGPoint(
+            x: min(max(viewport.offsetX, 0), maxX),
+            y: min(max(viewport.offsetY, 0), maxY)
+        )
+        updateCursor(session?.cursor ?? .zero, visible: inputMode == .trackpad || pointerHovering)
+    }
+
     func zoomToFit() {
         guard displaySize.width > 0, displaySize.height > 0, bounds.width > 0, bounds.height > 0 else { return }
         let scale = min(bounds.width / displaySize.width, bounds.height / displaySize.height)
         fitScale = scale
+        lastFitMode = true
         scrollView.minimumZoomScale = min(scale, 1) * 0.5
         scrollView.setZoomScale(scale, animated: false)
         centerContent()
-        updateCursor(session?.cursor ?? .zero, visible: inputMode == .trackpad)
+        updateCursor(session?.cursor ?? .zero, visible: inputMode == .trackpad || pointerHovering)
     }
 
     func zoomToOneToOne() {
+        lastFitMode = false
         scrollView.setZoomScale(1, animated: true)
         centerContent()
+    }
+
+    func ensureCursorVisibleAboveKeyboard() {
+        guard keyboardOverlap > 1, let session else { return }
+        let cursorInView = imageView.convert(session.cursor, to: self)
+        let next = KeyboardAutoPan.adjustedOffset(
+            current: scrollView.contentOffset,
+            cursorInView: cursorInView,
+            viewportHeight: bounds.height,
+            keyboardOverlap: keyboardOverlap
+        )
+        guard next != scrollView.contentOffset else { return }
+        lastFitMode = false
+        let maxY = max(scrollView.contentSize.height - scrollView.bounds.height + keyboardOverlap, 0)
+        scrollView.contentOffset = CGPoint(x: scrollView.contentOffset.x, y: min(max(next.y, 0), maxY))
+        updateCursor(session.cursor, visible: inputMode == .trackpad || pointerHovering)
     }
 
     func handleTouchesBegan(_ touches: Set<UITouch>, event: UIEvent?) {
@@ -188,6 +270,10 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         touchBeganPoint = viewPoint
         lastTrackpadPoint = viewPoint
         dragActive = false
+        if isPointerTouch(touch) {
+            handlePointerBegan(touch, event: event, viewPoint: viewPoint)
+            return
+        }
         scheduleLongPress()
         if inputMode == .direct, let remote = remotePoint(fromView: viewPoint) {
             session?.sendMouseMove(x: Int(remote.x), y: Int(remote.y))
@@ -200,6 +286,10 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         let viewPoint = touch.location(in: self)
         if let start = touchBeganPoint, hypot(viewPoint.x - start.x, viewPoint.y - start.y) > 8 {
             cancelLongPress()
+        }
+        if isPointerTouch(touch) {
+            handlePointerMoved(viewPoint: viewPoint)
+            return
         }
         if inputMode == .direct {
             guard let remote = remotePoint(fromView: viewPoint) else { return }
@@ -223,6 +313,10 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         cancelLongPress()
         let viewPoint = touch.location(in: self)
         DiagnosticsLog.shared.log("touch", "ended mode=\(inputMode.rawValue) view=\(Int(viewPoint.x)),\(Int(viewPoint.y)) drag=\(dragActive)")
+        if isPointerTouch(touch) {
+            handlePointerEnded(viewPoint: viewPoint)
+            return
+        }
         if dragActive {
             let target = inputMode == .direct ? remotePoint(fromView: viewPoint) : session.cursor
             if let target {
@@ -260,27 +354,80 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     func handleTouchesCancelled() {
         cancelLongPress()
-        if dragActive, let session {
-            session.sendMouseButton(down: false, button: SHMsg.buttonLeft, native: 0, x: Int(session.cursor.x), y: Int(session.cursor.y))
+        if (dragActive || pointerDragActive), let session {
+            session.sendMouseButton(down: false, button: lastPointerButton, native: lastPointerNative, x: Int(session.cursor.x), y: Int(session.cursor.y))
         }
         dragActive = false
+        pointerDragActive = false
         lastTrackpadPoint = nil
         touchBeganAt = nil
         touchBeganPoint = nil
     }
 
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        UIPointerStyle.hidden()
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        if pointerHovering || lastPointerNative == 2 {
+            sendSecondaryClick(at: location)
+        }
+        return nil
+    }
+
+    private func isPointerTouch(_ touch: UITouch) -> Bool {
+        touch.type == .indirectPointer
+    }
+
+    private func handlePointerBegan(_ touch: UITouch, event: UIEvent?, viewPoint: CGPoint) {
+        pointerHovering = true
+        let secondary = event?.buttonMask.contains(.secondary) == true
+        lastPointerButton = secondary ? SHMsg.buttonRight : SHMsg.buttonLeft
+        lastPointerNative = secondary ? 2 : 0
+        guard let remote = remotePoint(fromView: viewPoint) ?? session?.cursor else { return }
+        session?.sendMouseMove(x: Int(remote.x), y: Int(remote.y))
+        session?.sendMouseButton(down: true, button: lastPointerButton, native: lastPointerNative, x: Int(remote.x), y: Int(remote.y))
+        pointerDragActive = true
+        updateCursor(session?.cursor ?? remote, visible: true)
+    }
+
+    private func handlePointerMoved(viewPoint: CGPoint) {
+        guard let remote = remotePoint(fromView: viewPoint) else { return }
+        session?.sendMouseMove(x: Int(remote.x), y: Int(remote.y))
+        updateCursor(session?.cursor ?? remote, visible: true)
+    }
+
+    private func handlePointerEnded(viewPoint: CGPoint) {
+        let remote = remotePoint(fromView: viewPoint) ?? session?.cursor
+        if pointerDragActive, let remote {
+            session?.sendMouseButton(down: false, button: lastPointerButton, native: lastPointerNative, x: Int(remote.x), y: Int(remote.y))
+        }
+        pointerDragActive = false
+        lastTrackpadPoint = nil
+        touchBeganAt = nil
+        touchBeganPoint = nil
+    }
+
+    private func sendSecondaryClick(at viewPoint: CGPoint) {
+        let target = remotePoint(fromView: viewPoint) ?? session?.cursor
+        guard let target else { return }
+        click(at: target, button: SHMsg.buttonRight, native: 2)
+        showRipple(at: viewPoint)
+    }
+
     private func applyInputMode() {
-        updateCursor(session?.cursor ?? .zero, visible: inputMode == .trackpad)
+        updateCursor(session?.cursor ?? .zero, visible: inputMode == .trackpad || pointerHovering)
     }
 
     private func centerContent() {
         let offsetX = max((scrollView.bounds.width - scrollView.contentSize.width) * 0.5, 0)
         let offsetY = max((scrollView.bounds.height - scrollView.contentSize.height) * 0.5, 0)
-        scrollView.contentInset = UIEdgeInsets(top: offsetY, left: offsetX, bottom: 0, right: 0)
+        scrollView.contentInset = UIEdgeInsets(top: offsetY, left: offsetX, bottom: keyboardOverlap, right: 0)
     }
 
     @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
         if gesture.state == .changed || gesture.state == .ended {
+            lastFitMode = false
             let next = min(max(scrollView.zoomScale * gesture.scale, scrollView.minimumZoomScale), scrollView.maximumZoomScale)
             scrollView.setZoomScale(next, animated: false)
             gesture.scale = 1
@@ -300,6 +447,7 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
             offset.x = min(max(offset.x, 0), maxX)
             offset.y = min(max(offset.y, 0), maxY)
             scrollView.contentOffset = offset
+            lastFitMode = false
             gesture.setTranslation(.zero, in: self)
             return
         }
@@ -308,10 +456,32 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         }
         wheelAccumulator += translation.y
         gesture.setTranslation(.zero, in: self)
-        let notches = Int(wheelAccumulator / 20)
-        if notches != 0 {
-            session.sendWheel(notches)
-            wheelAccumulator -= CGFloat(notches) * 20
+        sendWheelNotches(from: &wheelAccumulator)
+        _ = session
+    }
+
+    @objc private func handleHardwareScroll(_ gesture: UIPanGestureRecognizer) {
+        if gesture.state == .began {
+            hardwareWheelAccumulator = 0
+        }
+        let translation = gesture.translation(in: self)
+        hardwareWheelAccumulator += translation.y
+        gesture.setTranslation(.zero, in: self)
+        sendWheelNotches(from: &hardwareWheelAccumulator, pixelsPerNotch: 12)
+    }
+
+    @objc private func handleHover(_ gesture: UIHoverGestureRecognizer) {
+        let viewPoint = gesture.location(in: self)
+        switch gesture.state {
+        case .began, .changed:
+            pointerHovering = true
+            if let remote = remotePoint(fromView: viewPoint) {
+                session?.sendMouseMove(x: Int(remote.x), y: Int(remote.y))
+                updateCursor(session?.cursor ?? remote, visible: true)
+            }
+        default:
+            pointerHovering = false
+            updateCursor(session?.cursor ?? .zero, visible: inputMode == .trackpad)
         }
     }
 
@@ -324,6 +494,14 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         let ripplePoint = inputMode == .direct ? viewPoint : imageView.convert(session.cursor, to: self)
         showRipple(at: ripplePoint)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    private func sendWheelNotches(from accumulator: inout CGFloat, pixelsPerNotch: CGFloat = 20) {
+        let notches = Int(accumulator / pixelsPerNotch)
+        if notches != 0 {
+            session?.sendWheel(notches)
+            accumulator -= CGFloat(notches) * pixelsPerNotch
+        }
     }
 
     private func click(at point: CGPoint, button: Int, native: Int) {

@@ -14,6 +14,7 @@ final class AppModel {
     var console: ConsoleClient
     var toolbox: ToolboxStore
     var integrationAPI: IntegrationAPIClient
+    var favorites = MachineFavoritesStore()
     var liveSessions: [String: SessionClient] = [:]
     var isAuthenticated = false
     var isLocked = false
@@ -191,6 +192,7 @@ final class AppModel {
 
     func openSession(targetID: String, title: String, osHint: String = "") {
         let launch = SessionLaunch(targetID: targetID, title: title, osHint: osHint)
+        favorites.recordRecent(targetID)
         DiagnosticsLog.shared.log("session", "Opening session UI for \(title) id=\(targetID)")
         sessionLaunch = launch
         if let index = localSessions.firstIndex(where: { $0.targetID == targetID }) {

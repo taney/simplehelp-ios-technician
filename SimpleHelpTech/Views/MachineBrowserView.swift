@@ -30,6 +30,20 @@ struct MachineBrowserView: View {
                     }
                 }
             }
+            if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let pinned = model.favorites.pinnedMachines(from: model.console.machines)
+                let recent = model.favorites.recentMachines(from: model.console.machines)
+                if !pinned.isEmpty || !recent.isEmpty {
+                    Section("Pinned & Recent") {
+                        ForEach(pinned) { machine in
+                            compactMachineRow(machine, pinned: true)
+                        }
+                        ForEach(recent) { machine in
+                            compactMachineRow(machine, pinned: false)
+                        }
+                    }
+                }
+            }
             ForEach(visibleRows) { row in
                 switch row {
                 case .folder(let node):
@@ -61,6 +75,7 @@ struct MachineBrowserView: View {
                 case .machine(let machine, let depth):
                     MachineRow(
                         machine: machine,
+                        pinned: model.favorites.isPinned(machine.machineID),
                         onConnect: {
                             selectedMachine = machine
                             model.connect(to: machine)
@@ -68,6 +83,9 @@ struct MachineBrowserView: View {
                         onDetails: {
                             selectedMachine = machine
                             inspectorMachine = machine
+                        },
+                        onTogglePin: {
+                            model.favorites.togglePin(machine.machineID)
                         }
                     )
                     .padding(.leading, CGFloat(depth) * 16)
@@ -156,6 +174,39 @@ struct MachineBrowserView: View {
         groupsInitialized = true
     }
 
+    private func compactMachineRow(_ machine: RemoteMachine, pinned: Bool) -> some View {
+        Button {
+            selectedMachine = machine
+            model.connect(to: machine)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: pinned ? "pin.fill" : "clock")
+                    .foregroundStyle(pinned ? Color.accentColor : .secondary)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(machine.displayName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(machine.groupPath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text(machine.online ? "Online" : "Offline")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(machine.online ? .green : .secondary)
+            }
+        }
+        .disabled(!machine.online)
+        .swipeActions {
+            Button(pinned ? "Unpin" : "Pin") {
+                model.favorites.togglePin(machine.machineID)
+            }
+            .tint(.accentColor)
+        }
+    }
+
     private var statusTitle: String {
         if model.console.isReady { return "Console connected" }
         if model.console.isReconnecting { return "Reconnecting" }
@@ -171,31 +222,41 @@ struct MachineBrowserView: View {
 
 struct MachineRow: View {
     let machine: RemoteMachine
+    var pinned: Bool = false
     let onConnect: () -> Void
     let onDetails: () -> Void
+    var onTogglePin: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(action: onConnect) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: osIcon)
-                        .font(.title3)
-                        .foregroundStyle(machine.online ? Color.accentColor : .secondary)
-                        .frame(width: 28)
-                    Text(machine.displayName)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(machine.online ? "Online" : "Offline")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(machine.online ? .green : .secondary)
+            HStack(alignment: .top, spacing: 10) {
+                Button(action: onConnect) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: osIcon)
+                            .font(.title3)
+                            .foregroundStyle(machine.online ? Color.accentColor : .secondary)
+                            .frame(width: 28)
+                        Text(machine.displayName)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .disabled(!machine.online)
+                Button(action: onTogglePin) {
+                    Image(systemName: pinned ? "pin.fill" : "pin")
+                        .foregroundStyle(pinned ? Color.accentColor : .secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(pinned ? "Unpin \(machine.displayName)" : "Pin \(machine.displayName)")
+                Text(machine.online ? "Online" : "Offline")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(machine.online ? .green : .secondary)
             }
-            .buttonStyle(.plain)
-            .disabled(!machine.online)
 
             HStack(spacing: 8) {
                 Text(metaLine)
@@ -217,9 +278,11 @@ struct MachineRow: View {
         }
         .padding(.vertical, 4)
         .swipeActions {
+            Button(pinned ? "Unpin" : "Pin", action: onTogglePin)
+                .tint(.accentColor)
             if machine.online {
                 Button("Connect", action: onConnect)
-                    .tint(.accentColor)
+                    .tint(.green)
             }
         }
     }
@@ -254,6 +317,14 @@ struct MachineInspectorView: View {
                     Label("Connect", systemImage: "display")
                 }
                 .disabled(!machine.online)
+                Button {
+                    model.favorites.togglePin(machine.machineID)
+                } label: {
+                    Label(
+                        model.favorites.isPinned(machine.machineID) ? "Unpin Machine" : "Pin Machine",
+                        systemImage: model.favorites.isPinned(machine.machineID) ? "pin.slash" : "pin"
+                    )
+                }
             }
             Section("Details") {
                 labeled("Status", machine.online ? "Online" : "Offline")

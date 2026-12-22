@@ -56,6 +56,9 @@ struct SessionHostView: View {
     @State private var splitDragStart: CGFloat?
     @State private var showMainMenu = false
     @State private var fitMode = true
+    @State private var keyboardOverlap: CGFloat = 0
+    @State private var shortcutPreferences = ShortcutBarStore.load()
+    @State private var showShortcutCustomize = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -100,10 +103,19 @@ struct SessionHostView: View {
             SessionMainMenuView(session: session)
                 .environment(model)
         }
+        .sheet(isPresented: $showShortcutCustomize) {
+            ShortcutCustomizeView(preferences: $shortcutPreferences)
+        }
         .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
             if toolbarExpanded, Date().timeIntervalSince(lastInteraction) > 3.5 {
                 withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = false }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
+            keyboardOverlap = Self.keyboardOverlap(from: notification)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardOverlap = 0
         }
         .onChange(of: session.isTerminated) { _, terminated in
             if terminated {
@@ -136,17 +148,38 @@ struct SessionHostView: View {
 
     private func canvasStack(chromeExclusions: [CGRect]) -> some View {
         ZStack(alignment: .bottom) {
-            RemoteCanvasView(session: session, fitToken: fitToken, oneToOneToken: oneToOneToken, chromeExclusions: chromeExclusions)
+            RemoteCanvasView(
+                session: session,
+                fitToken: fitToken,
+                oneToOneToken: oneToOneToken,
+                chromeExclusions: chromeExclusions,
+                keyboardOverlap: showKeyboard ? keyboardOverlap + shortcutBarHeight : 0
+            )
                 .ignoresSafeArea()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             KeyboardCaptureView(session: session, modifiers: $modifiers, terminalMode: false, wantsFocus: showKeyboard)
                 .frame(width: 1, height: 1)
                 .opacity(0.02)
                 .allowsHitTesting(false)
-            if showKeyboard {
-                accessoryBar
+            if showKeyboard || shortcutPreferences.visibleFromHUD {
+                ShortcutBarView(
+                    session: session,
+                    modifiers: $modifiers,
+                    preferences: $shortcutPreferences,
+                    onCustomize: { showShortcutCustomize = true },
+                    onHide: {
+                        showKeyboard = false
+                        shortcutPreferences.visibleFromHUD = false
+                        ShortcutBarStore.save(shortcutPreferences)
+                    }
+                )
+                .padding(.bottom, showKeyboard ? 0 : 0)
             }
         }
+    }
+
+    private var shortcutBarHeight: CGFloat {
+        shortcutPreferences.collapsed ? 40 : 52
     }
 
     @ViewBuilder
@@ -189,7 +222,21 @@ struct SessionHostView: View {
                     pillButton(session.inputMode == .trackpad ? "Trackpad" : "Touch", session.inputMode == .trackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") {
                         session.inputMode = session.inputMode == .trackpad ? .direct : .trackpad
                     }
-                    pillButton("Keyboard", "keyboard") { showKeyboard.toggle() }
+                    pillButton("Keyboard", "keyboard") {
+                        showKeyboard.toggle()
+                        if showKeyboard {
+                            shortcutPreferences.visibleFromHUD = true
+                            ShortcutBarStore.save(shortcutPreferences)
+                        }
+                    }
+                    pillButton("Shortcuts", "command") {
+                        shortcutPreferences.visibleFromHUD.toggle()
+                        ShortcutBarStore.save(shortcutPreferences)
+                    }
+                    if session.displays.count > 1 {
+                        monitorSwitcher
+                    }
+                    qualitySwitcher
                     pillButton("CAD", "lock.rectangle") {
                         session.sendCAD()
                         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
@@ -243,10 +290,14 @@ struct SessionHostView: View {
                             }
                         }
                         if session.displays.count > 1 {
-                            ForEach(session.displays) { display in
-                                Button(display.title) { session.selectDisplay(display.index) }
+                            ForEach(session.monitorChoices, id: \.storageKey) { choice in
+                                Button(choice.pillTitle) { session.selectMonitor(choice) }
                             }
                         }
+                        ForEach(SessionQuality.allCases) { quality in
+                            Button(quality.title) { session.setQuality(quality) }
+                        }
+                        Button("Customize Shortcuts") { showShortcutCustomize = true }
                         Button("Diagnostics") { showDiagnostics = true }
                         Button("Main Menu") { showMainMenu = true }
                         Button("Return to Console") {
@@ -268,52 +319,69 @@ struct SessionHostView: View {
                 }
                 .padding(8)
             }
-            .frame(maxWidth: min(width, 640), maxHeight: 44)
+            .frame(maxWidth: min(width, 720), maxHeight: 44)
             .background(.ultraThinMaterial, in: Capsule())
 
-            Text(session.cadStatus.isEmpty ? (session.machineTitle.isEmpty ? session.status : session.machineTitle) : session.cadStatus)
-                .font(.caption2)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
-                .allowsHitTesting(false)
+            HStack(spacing: 8) {
+                Text(session.performance.pillTitle)
+                    .font(.caption2.monospacedDigit())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.ultraThinMaterial, in: Capsule())
+                Text(session.cadStatus.isEmpty ? (session.machineTitle.isEmpty ? session.status : session.machineTitle) : session.cadStatus)
+                    .font(.caption2)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
+            .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
         .onTapGesture { bumpHUD() }
     }
 
-    private var accessoryBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                key("Esc") { session.sendMappedKey(JavaKeyMapper.escape, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                key("Tab") { session.sendMappedKey(JavaKeyMapper.tab, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                toggle("Ctrl", modifiers.ctrl) { modifiers.ctrl.toggle() }
-                toggle("Alt", modifiers.alt) { modifiers.alt.toggle() }
-                toggle(session.osKind.superKeyLabel, modifiers.meta) {
-                    if modifiers.meta {
-                        modifiers.meta = false
-                        session.setSuperKeyLatched(false)
+    private var monitorSwitcher: some View {
+        Menu {
+            ForEach(session.monitorChoices, id: \.storageKey) { choice in
+                Button {
+                    session.selectMonitor(choice)
+                } label: {
+                    if session.monitorChoice == choice {
+                        Label(choice.pillTitle, systemImage: "checkmark")
                     } else {
-                        modifiers.meta = true
-                        session.setSuperKeyLatched(true)
+                        Text(choice.pillTitle)
                     }
                 }
-                key("←") { session.sendMappedKey(JavaKeyMapper.left, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                key("↑") { session.sendMappedKey(JavaKeyMapper.up, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                key("↓") { session.sendMappedKey(JavaKeyMapper.down, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                key("→") { session.sendMappedKey(JavaKeyMapper.right, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                key("CAD") {
-                    session.sendCAD()
-                    UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-                }
-                key(session.osKind.superKeyLabel) { session.tapSuperKey() }
-                ForEach(1...12, id: \.self) { index in
-                    key("F\(index)") { session.sendMappedKey(111 + index, pressed: true, modifier: modifiers.mask, andRelease: true) }
+            }
+        } label: {
+            Label(session.monitorChoice.pillTitle, systemImage: "display.2")
+                .font(.caption.weight(.semibold))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .accessibilityLabel("Switch monitor")
+    }
+
+    private var qualitySwitcher: some View {
+        Menu {
+            ForEach(SessionQuality.allCases) { quality in
+                Button {
+                    session.setQuality(quality)
+                } label: {
+                    if session.quality == quality {
+                        Label(quality.title, systemImage: "checkmark")
+                    } else {
+                        Text(quality.title)
+                    }
                 }
             }
-            .padding(10)
+        } label: {
+            Label(session.quality.shortTitle, systemImage: "speedometer")
+                .font(.caption.weight(.semibold))
         }
-        .background(.ultraThinMaterial)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .accessibilityLabel("Session quality")
     }
 
     private var connectingOverlay: some View {
@@ -397,24 +465,13 @@ struct SessionHostView: View {
         .controlSize(.small)
     }
 
-    private func key(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action).buttonStyle(.bordered).controlSize(.small)
-    }
-
-    private func toggle(_ title: String, _ on: Bool, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.borderedProminent)
-            .tint(on ? Color.accentColor : Color.gray.opacity(0.4))
-            .controlSize(.small)
-    }
-
     private func splitDivider(totalWidth: CGFloat) -> some View {
         Rectangle()
-            .fill(Color.white.opacity(0.18))
+            .fill(Color.primary.opacity(0.18))
             .frame(width: 10)
             .overlay {
                 Capsule()
-                    .fill(Color.white.opacity(0.7))
+                    .fill(Color.primary.opacity(0.7))
                     .frame(width: 3, height: 42)
             }
             .contentShape(Rectangle())
@@ -437,6 +494,12 @@ struct SessionHostView: View {
     private func bumpHUD() {
         lastInteraction = Date()
         withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = true }
+    }
+
+    private static func keyboardOverlap(from notification: Notification) -> CGFloat {
+        guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return 0 }
+        let screen = UIScreen.main.bounds
+        return max(screen.maxY - frame.minY, 0)
     }
 }
 
