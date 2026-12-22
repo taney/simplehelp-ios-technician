@@ -5,7 +5,9 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if model.isLocked {
+            if model.isBootstrapping {
+                SplashView(serverURL: model.settings.serverURL)
+            } else if model.isLocked {
                 LockView()
             } else if model.isAuthenticated {
                 ConsoleShellView()
@@ -15,6 +17,9 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemBackground))
+        .task {
+            await model.bootstrap()
+        }
         .fullScreenCover(item: Binding(
             get: { model.sessionLaunch },
             set: { newValue in
@@ -32,10 +37,8 @@ struct LockView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "lock.shield")
-                .font(.system(size: 46))
-            Text("SimpleHelp Technician")
-                .font(.title2.weight(.semibold))
+            HeartPressedLogoCard(serverURL: model.settings.serverURL, maxWidth: 280)
+            SimpleHelpPoweredByMark()
             Text("Unlock with \(model.biometrics.biometryName())")
                 .foregroundStyle(.secondary)
             Button("Unlock") {
@@ -43,6 +46,7 @@ struct LockView: View {
             }
             .buttonStyle(.borderedProminent)
         }
+        .padding()
         .task { await model.unlock() }
     }
 }

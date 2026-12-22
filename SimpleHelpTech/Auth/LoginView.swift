@@ -13,6 +13,11 @@ struct LoginView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    BrandHeaderView(serverURL: serverURL)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                }
                 Section("Server") {
                     TextField("https://hpconnect.me", text: $serverURL, prompt: Text("https://hpconnect.me"))
                         .textInputAutocapitalization(.never)
@@ -92,7 +97,7 @@ struct LoginView: View {
                     }
                 }
             }
-            .navigationTitle("Sign In")
+            .navigationTitle("Technician Console")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

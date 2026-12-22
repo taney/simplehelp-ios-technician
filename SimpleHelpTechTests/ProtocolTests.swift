@@ -879,3 +879,16 @@ final class SessionInputProtocolTests: XCTestCase {
         return try JSONValue.parse(JSONDict.encode(wrapped))
     }
 }
+
+final class BrandingAssetTests: XCTestCase {
+    func testSplashURLUsesServerBrandingPath() {
+        XCTAssertEqual(
+            BrandingAssets.splashURL(for: "https://hpconnect.me")?.absoluteString,
+            "https://hpconnect.me/branding/applet_splash@2x.png"
+        )
+        XCTAssertEqual(
+            BrandingAssets.splashURL(for: "hpconnect.me/")?.absoluteString,
+            "https://hpconnect.me/branding/applet_splash@2x.png"
+        )
+    }
+}

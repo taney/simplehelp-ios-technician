@@ -15,6 +15,7 @@ final class AppModel {
     var isAuthenticated = false
     var isLocked = false
     var isAuthenticating = false
+    var isBootstrapping = true
     var authStep: AuthStep = .credentials
     var authError: String?
     var loginOptions: [LoginOption] = []
@@ -36,6 +37,11 @@ final class AppModel {
         if settings.biometricLockEnabled, keychain.readCredentials() != nil {
             isLocked = true
         }
+    }
+
+    func bootstrap() async {
+        defer { isBootstrapping = false }
+        await prepareLogin()
     }
 
     func prepareLogin() async {
