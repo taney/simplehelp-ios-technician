@@ -41,29 +41,29 @@ struct DiskVolume: Equatable, Identifiable, Hashable {
 
 enum MachineDiskInfo {
     static func volumes(from json: JSONValue) -> [DiskVolume] {
-        var volumes: [DiskVolume] = []
-        volumes.append(contentsOf: parseList(json["disks"]))
-        volumes.append(contentsOf: parseList(json["volumes"]))
-        volumes.append(contentsOf: parseList(json["drives"]))
-        volumes.append(contentsOf: parseList(json["storage"]))
-        if volumes.isEmpty, let single = parseVolume(json, fallbackName: "Disk") {
+        var collected: [DiskVolume] = []
+        collected.append(contentsOf: parseList(json["disks"]))
+        collected.append(contentsOf: parseList(json["volumes"]))
+        collected.append(contentsOf: parseList(json["drives"]))
+        collected.append(contentsOf: parseList(json["storage"]))
+        if collected.isEmpty, let single = parseVolume(json, fallbackName: "Disk") {
             if single.totalBytes != nil || single.usedPercent != nil || single.freeBytes != nil {
-                volumes.append(single)
+                collected.append(single)
             }
         }
         if let properties = json["properties"].array {
-            volumes.append(contentsOf: volumes(fromProperties: properties.compactMap { item in
+            collected.append(contentsOf: Self.volumes(fromProperties: properties.compactMap { item in
                 let key = item["key"].string ?? item["name"].string ?? ""
                 guard !key.isEmpty else { return nil }
                 return MachineProperty(key: key, value: item["value"].string ?? "")
             }))
         } else if let properties = json["properties"].object {
-            volumes.append(contentsOf: volumes(fromProperties: properties.keys.compactMap { key in
+            collected.append(contentsOf: Self.volumes(fromProperties: properties.keys.compactMap { key in
                 guard let value = properties[key]?.string else { return nil }
                 return MachineProperty(key: key, value: value)
             }))
         }
-        return unique(volumes)
+        return unique(collected)
     }
 
     static func volumes(fromProperties properties: [MachineProperty]) -> [DiskVolume] {
