@@ -252,6 +252,33 @@ final class AppModel {
         )
     }
 
+    func runToolboxBatch(_ item: ToolboxItem, machineIDs: [String]) async {
+        let username = console.user?.username ?? keychain.readCredentials()?.username ?? ""
+        let names = Dictionary(uniqueKeysWithValues: console.machines.map { ($0.machineID, $0.displayName) })
+        let machines = machineIDs.map { (id: $0, name: names[$0] ?? $0) }
+        await toolbox.runBatch(
+            item: item,
+            machines: machines,
+            username: username,
+            uniqueID: console.user?.uniqueID,
+            sessions: liveSessions,
+            token: keychain.readIntegrationAPIToken() ?? ""
+        )
+    }
+
+    func retryFailedToolboxBatch(_ item: ToolboxItem) async {
+        let username = console.user?.username ?? keychain.readCredentials()?.username ?? ""
+        let names = Dictionary(uniqueKeysWithValues: console.machines.map { ($0.machineID, $0.displayName) })
+        await toolbox.retryFailedBatch(
+            item: item,
+            names: names,
+            username: username,
+            uniqueID: console.user?.uniqueID,
+            sessions: liveSessions,
+            token: keychain.readIntegrationAPIToken() ?? ""
+        )
+    }
+
     func handleScenePhase(_ phase: ScenePhase) {
         switch phase {
         case .inactive:

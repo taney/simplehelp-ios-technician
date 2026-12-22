@@ -27,26 +27,22 @@ struct ClipboardVaultSheet: View {
                 }
                 Section("Type any value") {
                     TextField("Value to type on the remote machine", text: $typedValue, axis: .vertical)
-                        .foregroundStyle(.white)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     Button("Enter as Typed") {
                         session.typeText(typedValue)
                     }
                     .disabled(typedValue.isEmpty)
-                    .foregroundStyle(.white)
                 }
                 Section("Local clipboard") {
                     Text(localClipboardPreview)
                         .font(.footnote)
-                        .foregroundStyle(.white)
                         .textSelection(.enabled)
                 }
                 if !session.clipboardText.isEmpty {
                     Section("Remote clipboard") {
                         Text(session.clipboardText)
                             .font(.footnote)
-                            .foregroundStyle(.white)
                             .textSelection(.enabled)
                     }
                 }
@@ -54,11 +50,11 @@ struct ClipboardVaultSheet: View {
                     if !model.hasIntegrationAPIToken {
                         Text("Add an Integration API token in Settings to load Custom Machine Properties.")
                             .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.75))
+                            .foregroundStyle(.secondary)
                     } else if !serverStatus.isEmpty {
                         Text(serverStatus)
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.75))
+                            .foregroundStyle(.secondary)
                     }
                     ForEach(serverProperties) { property in
                         propertyRow(
@@ -73,7 +69,7 @@ struct ClipboardVaultSheet: View {
                     if vaultEntries.isEmpty {
                         Text("No saved values for this machine yet.")
                             .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.75))
+                            .foregroundStyle(.secondary)
                     }
                     ForEach(vaultEntries) { entry in
                         propertyRow(
@@ -97,24 +93,16 @@ struct ClipboardVaultSheet: View {
                         editingEntry = VaultEntry(label: "", value: "", maskAsPassword: true)
                         showEditor = true
                     }
-                    .foregroundStyle(.white)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color(red: 0.09, green: 0.11, blue: 0.15))
             .navigationTitle("Clipboard & Vault")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done", action: onDone)
-                        .foregroundStyle(.white)
                 }
             }
-            .toolbarBackground(Color(red: 0.09, green: 0.11, blue: 0.15), for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
         }
         .presentationDetents([.large])
-        .presentationBackground(Color(red: 0.09, green: 0.11, blue: 0.15))
-        .preferredColorScheme(.dark)
         .task { await load() }
         .sheet(isPresented: $showEditor) {
             VaultEntryEditor(entry: editingEntry ?? VaultEntry(label: "", value: "", maskAsPassword: true)) { saved in
@@ -156,7 +144,6 @@ struct ClipboardVaultSheet: View {
             HStack {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
                 Spacer()
                 if secret {
                     Button {
@@ -167,7 +154,6 @@ struct ClipboardVaultSheet: View {
                         }
                     } label: {
                         Image(systemName: revealed ? "eye.slash" : "eye")
-                            .foregroundStyle(.white)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(revealed ? "Hide value" : "Reveal value")
@@ -175,16 +161,14 @@ struct ClipboardVaultSheet: View {
             }
             Text(MachinePropertyMasking.displayValue(value, secret: secret, revealed: revealed))
                 .font(.footnote.monospaced())
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(.secondary)
                 .textSelection(.enabled)
             HStack {
                 Button("Enter as Typed") { session.typeText(value) }
                 Button("Copy") { UIPasteboard.general.string = value }
             }
             .buttonStyle(.bordered)
-            .tint(.white)
         }
-        .listRowBackground(Color(red: 0.14, green: 0.17, blue: 0.22))
     }
 
     private func clipboardAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -196,11 +180,10 @@ struct ClipboardVaultSheet: View {
                     .frame(width: 28, height: 28)
                     .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 Text(title)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                 Spacer()
             }
         }
-        .listRowBackground(Color(red: 0.14, green: 0.17, blue: 0.22))
     }
 }
 
