@@ -19,7 +19,17 @@ struct SettingsView: View {
                     get: { model.settings.biometricLockEnabled },
                     set: { model.settings.biometricLockEnabled = $0 }
                 ))
-                Text("Username and password stay in the iOS Keychain for Face ID quick sign-in.")
+                if model.settings.biometricLockEnabled {
+                    Picker("Lock", selection: Binding(
+                        get: { model.settings.biometricLockTimeout },
+                        set: { model.settings.biometricLockTimeout = $0 }
+                    )) {
+                        ForEach(BiometricLockTimeout.allCases) { timeout in
+                            Text(timeout.title).tag(timeout)
+                        }
+                    }
+                }
+                Text("Face ID / Touch ID lock is off by default. When enabled, a grace period keeps quick app switches from prompting every time. Username and password stay in the iOS Keychain for quick sign-in.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

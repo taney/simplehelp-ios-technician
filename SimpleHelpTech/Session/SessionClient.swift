@@ -15,7 +15,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private let settings: SettingsStore
     private let auth: AuthClient
     private let urlSession: URLSession
+    private let transportFactory: (URLRequest) -> WebSocketTransporting
     private var socket: WebTechSocket?
+    private var userEnded = false
     private var conv = 0
     private var asyncConv = 0
     private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
@@ -36,6 +38,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     @Published var inputMode: SessionInputMode = .trackpad
     @Published var clipboardText = ""
     @Published var isTerminated = false
+    @Published var connectionFailed = false
+    @Published var progressLog: [String] = []
     @Published var user: TechUser?
 
     let framebuffer = Framebuffer()
@@ -47,25 +51,42 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         return displays[selectedDisplayIndex]
     }
 
-    init(launch: SessionLaunch, settings: SettingsStore, auth: AuthClient, urlSession: URLSession) {
+    init(
+        launch: SessionLaunch,
+        settings: SettingsStore,
+        auth: AuthClient,
+        urlSession: URLSession,
+        transportFactory: @escaping (URLRequest) -> WebSocketTransporting = { URLSessionWebSocketTransport(request: $0) }
+    ) {
         self.launch = launch
         self.settings = settings
         self.auth = auth
         self.urlSession = urlSession
+        self.transportFactory = transportFactory
         self.machineTitle = launch.title
     }
 
     func connect() {
         disconnect()
+        userEnded = false
+        isTerminated = false
+        connectionFailed = false
+        setupComplete = false
+        receivedMachineDetails = false
+        conv = 0
+        pending.removeAll()
         let socket = WebTechSocket(
             url: settings.websocketURL,
             serverURL: settings.normalizedServerURL,
-            host: settings.host
+            host: settings.host,
+            transportFactory: transportFactory
         )
         socket.delegate = self
         self.socket = socket
-        status = "Opening session socket"
+        note("Opening session socket for \(launch.title) target=\(launch.targetID)")
+        status = "Connecting to \(launch.title)…"
         let token = auth.currentSessionTokenWithSource()
+        note("Session token source=\(token.source) length=\(token.token?.count ?? 0)")
         socket.connect(sessionToken: token.token, tokenSource: token.source)
     }
 
@@ -176,6 +197,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         Task {
             await sendAsync(command: ["type": SHMsg.commandTerminateSession])
             try? await Task.sleep(for: .seconds(1))
+            userEnded = true
             disconnect()
             isTerminated = true
         }
@@ -184,7 +206,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     nonisolated func socketDidBecomeReady(_ socket: WebTechSocket, user: JSONValue) {
         Task { @MainActor in
             self.user = TechUser.parse(user)
-            self.status = "Connecting to \(self.launch.title)"
+            self.note("Session metadata ready; sending connectTo for \(self.launch.targetID)")
+            self.status = "Connecting to \(self.launch.title)…"
             await self.connectToTarget()
         }
     }
@@ -199,9 +222,11 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     nonisolated func socket(_ socket: WebTechSocket, didChangeState state: WebTechSocketState, detail: String) {
         Task { @MainActor in
+            self.note(detail)
             self.status = detail
-            if state == .closed || state == .failed {
-                self.isTerminated = true
+            if (state == .closed || state == .failed) && !self.userEnded {
+                self.connectionFailed = true
+                self.status = "Session connection failed: \(detail)"
             }
         }
     }
@@ -217,13 +242,20 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         } else {
             request = ["type": SHMsg.connectTo, "connectToID": launch.targetID]
         }
+        note("Sending \(request["type"] as? Int ?? 0) for \(launch.targetID)")
         do {
             let response = try await transact(request)
+            note("connectTo response type=\(response["type"].int ?? 0)")
             if response["type"].int == SHPC.license {
+                connectionFailed = true
                 status = response["note"].string ?? "License limit reached"
+            } else {
+                status = "Waiting for remote desktop…"
             }
         } catch {
+            connectionFailed = true
             status = error.localizedDescription
+            note("connectTo failed: \(error.localizedDescription)")
         }
     }
 
@@ -273,7 +305,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private func handlePlane2(_ payload: JSONValue) {
         if !receivedMachineDetails {
             receivedMachineDetails = true
-            DiagnosticsLog.shared.log("session", "Machine details received")
+            note("Machine details received")
+            status = "Negotiating remote session…"
             return
         }
         guard let nested = PlaneMultiplexer.parseNestedSession(payload) else { return }
@@ -292,12 +325,15 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         if setupComplete { return }
         switch type {
         case SHMsg.socketFirst:
+            note("SOCKET_FIRST; sending empty machine password")
             Task { try? await sendSession(subplane: 0, payload: ["password": ""]) }
         case SHMsg.socketFirstMachinePassword, SHMsg.socketBadPassword:
             machinePasswordError = type == SHMsg.socketBadPassword
             needsMachinePassword = true
             status = "Machine password required"
+            note(status)
         case SHMsg.socketPasswordOK:
+            note("SOCKET_PASSWORDOK")
             Task { await finishSetup() }
         default:
             break
@@ -309,6 +345,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         try? await sendSession(subplane: 0, payload: user.basicTechUser)
         setupComplete = true
         status = "Connected"
+        note("Session setup complete; requesting screen")
         try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenContinuous, "continuousSend": true])
         releaseModifiers()
         await requestMachineInfoAndTerminal()
@@ -346,6 +383,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         switch type {
         case SHMsg.screenSizePacket:
             displays = DisplayGeometry.parse(payload)
+            note("SCREEN_SIZE_PACKET displays=\(displays.count)")
             if selectedDisplayIndex >= displays.count { selectedDisplayIndex = 0 }
             if let display = selectedDisplay {
                 framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height)
@@ -471,5 +509,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         if let image = framebuffer.image {
             framebufferImage = UIImage(cgImage: image)
         }
+    }
+
+    private func note(_ message: String) {
+        progressLog.append(message)
+        if progressLog.count > 40 {
+            progressLog.removeFirst(progressLog.count - 40)
+        }
+        DiagnosticsLog.shared.log("session", message)
     }
 }

@@ -19,7 +19,9 @@ final class AppModel {
     var authError: String?
     var loginOptions: [LoginOption] = []
     var sessionLaunch: SessionLaunch?
+    var localSessions: [LocalRemoteSession] = []
     var consoleTick = 0
+    private var backgroundedAt: Date?
 
     init() {
         let auth = AuthClient(serverURL: SettingsStore().normalizedServerURL, session: urlSession, keychain: keychain)
@@ -115,6 +117,8 @@ final class AppModel {
             isLocked = false
             if !isAuthenticated {
                 await quickSignIn()
+            } else {
+                await resumeConsoleIfNeeded(reason: "biometric unlock")
             }
         }
     }
@@ -125,16 +129,105 @@ final class AppModel {
         isAuthenticated = false
         authStep = .credentials
         sessionLaunch = nil
+        localSessions = []
+    }
+
+    func connect(to machine: RemoteMachine) {
+        if machine.online {
+            openSession(targetID: machine.machineID, title: machine.displayName)
+        } else {
+            DiagnosticsLog.shared.log("session", "Machine \(machine.displayName) is offline; showing details only")
+        }
     }
 
     func openSession(targetID: String, title: String) {
-        sessionLaunch = SessionLaunch(targetID: targetID, title: title)
+        let launch = SessionLaunch(targetID: targetID, title: title)
+        DiagnosticsLog.shared.log("session", "Opening session UI for \(title) id=\(targetID)")
+        sessionLaunch = launch
+        if let index = localSessions.firstIndex(where: { $0.targetID == targetID }) {
+            localSessions[index].status = "Connecting"
+            localSessions[index].startedAt = launch.startedAt
+            localSessions[index].id = launch.id
+        } else {
+            localSessions.insert(
+                LocalRemoteSession(id: launch.id, targetID: targetID, title: title, startedAt: launch.startedAt, status: "Connecting"),
+                at: 0
+            )
+        }
+        consoleTick += 1
+    }
+
+    func closeSessionUI() {
+        sessionLaunch = nil
+    }
+
+    func endLocalSession(_ session: LocalRemoteSession) {
+        localSessions.removeAll { $0.id == session.id || $0.targetID == session.targetID }
+        if sessionLaunch?.targetID == session.targetID {
+            sessionLaunch = nil
+        }
+        consoleTick += 1
     }
 
     func handleScenePhase(_ phase: ScenePhase) {
-        if phase == .background, settings.biometricLockEnabled {
+        switch phase {
+        case .inactive:
+            if isAuthenticated {
+                console.noteLifecyclePause()
+            }
+        case .background:
+            backgroundedAt = Date()
+            if isAuthenticated {
+                console.suspendForBackground()
+                consoleTick += 1
+            }
+            if settings.biometricLockEnabled, settings.biometricLockTimeout == .immediately {
+                isLocked = true
+            }
+        case .active:
+            applyBiometricLockIfNeeded()
+            if isAuthenticated, !isLocked {
+                Task { await resumeConsoleIfNeeded(reason: "scene active") }
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    func resumeConsoleIfNeeded(reason: String) async {
+        guard isAuthenticated, !isLocked else { return }
+        DiagnosticsLog.shared.log("console", "Resume requested (\(reason)) ready=\(console.isReady)")
+        if console.isReady {
+            console.clearLifecyclePause()
+            consoleTick += 1
+            return
+        }
+        do {
+            let status = try await authClient.status()
+            DiagnosticsLog.shared.log("auth", "Foreground status code \(status.code)")
+            if status.code == SHAuthStatus.loggedOut {
+                DiagnosticsLog.shared.log("auth", "Session expired while backgrounded")
+                console.disconnect()
+                isAuthenticated = false
+                sessionLaunch = nil
+                consoleTick += 1
+                return
+            }
+        } catch {
+            DiagnosticsLog.shared.error("auth", "Foreground status check failed: \(describe(error))")
+        }
+        console.resumeAfterForeground()
+        consoleTick += 1
+    }
+
+    private func applyBiometricLockIfNeeded() {
+        guard settings.biometricLockEnabled else { return }
+        guard let backgroundedAt else { return }
+        let elapsed = Date().timeIntervalSince(backgroundedAt)
+        if elapsed >= TimeInterval(settings.biometricLockTimeout.rawValue) {
             isLocked = true
         }
+        self.backgroundedAt = nil
     }
 
     private func handleLoginResult(_ result: LoginResult, username: String, password: String) async throws {

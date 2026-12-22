@@ -128,9 +128,59 @@ struct SupportSessionInfo: Identifiable, Hashable {
 }
 
 struct SessionLaunch: Identifiable, Hashable {
+    var id: String
     var targetID: String
     var title: String
-    var id: String { targetID }
+    var startedAt: Date
+
+    init(id: String = UUID().uuidString, targetID: String, title: String, startedAt: Date = Date()) {
+        self.id = id
+        self.targetID = targetID
+        self.title = title
+        self.startedAt = startedAt
+    }
+}
+
+struct LocalRemoteSession: Identifiable, Hashable {
+    var id: String
+    var targetID: String
+    var title: String
+    var startedAt: Date
+    var status: String
+}
+
+enum BiometricLockTimeout: Int, CaseIterable, Identifiable {
+    case immediately = 0
+    case oneMinute = 60
+    case fiveMinutes = 300
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .immediately: return "Immediately"
+        case .oneMinute: return "After 1 minute"
+        case .fiveMinutes: return "After 5 minutes"
+        }
+    }
+}
+
+enum ConnectionLifecycle {
+    static func isBackgroundAbort(_ detail: String) -> Bool {
+        let lowered = detail.lowercased()
+        return lowered.contains("nsposixerrordomain 53")
+            || lowered.contains("software caused connection abort")
+            || lowered.contains("connection abort")
+            || lowered.contains("socket is not connected")
+    }
+
+    static func isBackgroundAbort(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSPOSIXErrorDomain && nsError.code == 53 {
+            return true
+        }
+        return isBackgroundAbort(error.localizedDescription)
+    }
 }
 
 enum ConsoleSection: String, CaseIterable, Identifiable {

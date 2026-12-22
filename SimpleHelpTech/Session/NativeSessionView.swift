@@ -11,12 +11,11 @@ struct NativeSessionView: View {
             if let session = sessionHolder.session {
                 SessionHostView(session: session)
             } else {
-                ProgressView("Starting session…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.black)
+                connectingPlaceholder
             }
         }
         .onAppear {
+            DiagnosticsLog.shared.log("session", "Presenting session for \(launch.title) target=\(launch.targetID)")
             let session = SessionClient(
                 launch: launch,
                 settings: model.settings,
@@ -29,6 +28,20 @@ struct NativeSessionView: View {
         .onDisappear {
             sessionHolder.session?.disconnect()
         }
+    }
+
+    private var connectingPlaceholder: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+            Text("Connecting to \(launch.title)…")
+                .font(.headline)
+            Text("Opening session WebSocket")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black)
+        .foregroundStyle(.white)
     }
 }
 
@@ -69,6 +82,10 @@ struct SessionHostView: View {
                     .padding(.trailing, 10)
                     .opacity(hudDimmed ? 0.28 : 1)
                     .onTapGesture { bumpHUD() }
+
+                if session.framebufferImage == nil && !session.needsMachinePassword {
+                    connectingOverlay
+                }
 
                 if session.needsMachinePassword {
                     passwordSheet
@@ -184,6 +201,42 @@ struct SessionHostView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showClipboard = false } } }
         }
         .presentationDetents([.medium])
+    }
+
+    private var connectingOverlay: some View {
+        VStack(spacing: 12) {
+            if !session.connectionFailed {
+                ProgressView()
+                    .tint(.white)
+            }
+            Text(session.connectionFailed ? "Could not connect" : "Connecting to \(session.launch.title)…")
+                .font(.headline)
+            Text(session.status)
+                .font(.caption)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            if let last = session.progressLog.last {
+                Text(last)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            HStack {
+                if session.connectionFailed {
+                    Button("Retry") { session.connect() }
+                        .buttonStyle(.borderedProminent)
+                }
+                Button("Close") {
+                    session.endSession()
+                    dismiss()
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(20)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var passwordSheet: some View {

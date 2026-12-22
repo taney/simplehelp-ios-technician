@@ -165,7 +165,11 @@ final class MockWebSocketTransport: WebSocketTransporting {
     }
 
     func cancel() {
-        waiters.forEach { $0.resume(throwing: AuthError.transport("cancelled")) }
+        fail(AuthError.transport("cancelled"))
+    }
+
+    func fail(_ error: Error) {
+        waiters.forEach { $0.resume(throwing: error) }
         waiters.removeAll()
     }
 }
@@ -239,6 +243,166 @@ final class AuthClientRequestTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Connection"), "close")
         XCTAssertEqual(request.httpMethod, "POST")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+    }
+}
+
+@MainActor
+final class SessionConnectTests: XCTestCase {
+    func testTappingMachineCreatesSessionAndSendsConnectTo() async throws {
+        let model = AppModel()
+        let machine = RemoteMachine(
+            machineID: "SG_GJLADC1",
+            name: "GJLADC1 - Domain Controller (Primary)",
+            online: true,
+            sessionCount: 0,
+            os: "Windows",
+            consoleUser: "admin",
+            groups: ["Servers"],
+            hostname: "GJLADC1",
+            wanIP: ""
+        )
+
+        model.connect(to: machine)
+
+        XCTAssertEqual(model.sessionLaunch?.targetID, "SG_GJLADC1")
+        XCTAssertEqual(model.sessionLaunch?.title, machine.displayName)
+        XCTAssertEqual(model.localSessions.count, 1)
+        XCTAssertEqual(model.localSessions.first?.targetID, "SG_GJLADC1")
+
+        let mock = MockWebSocketTransport()
+        let session = SessionClient(
+            launch: model.sessionLaunch!,
+            settings: model.settings,
+            auth: model.authClient,
+            urlSession: model.urlSession,
+            transportFactory: { _ in mock }
+        )
+        session.connect()
+
+        try await waitUntil(timeout: 1) { mock.sent.count >= 1 }
+        mock.enqueue(.text(#"{"code":1}"#))
+        mock.enqueue(.text(#"{"transientTechUser":{"uniqueID":1,"displayName":"Taney","username":"taney","emailAddress":"","permissions":{"canRemoteAccess":true,"canRemoteSupport":true}}}"#))
+
+        try await waitUntil(timeout: 2) {
+            mock.sent.contains { text in
+                guard let json = try? JSONValue.parse(text) else { return false }
+                return json["plane"].int == 0 && json["payload"]["payload"]["type"].int == SHMsg.connectToMachine
+            }
+        }
+        let connectFrame = try XCTUnwrap(mock.sent.compactMap { try? JSONValue.parse($0) }.first {
+            $0["payload"]["payload"]["type"].int == SHMsg.connectToMachine
+        })
+        XCTAssertEqual(connectFrame["payload"]["payload"]["machineID"].string, "SG_GJLADC1")
+        session.disconnect()
+    }
+
+    private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTFail("Condition not met before timeout")
+    }
+}
+
+@MainActor
+final class ConsoleReconnectTests: XCTestCase {
+    func testBackgroundAbortReconnectsWithoutStickingOnErrorBanner() async throws {
+        var mocks: [MockWebSocketTransport] = []
+        let settings = SettingsStore()
+        let auth = AuthClient(serverURL: settings.normalizedServerURL)
+        let console = ConsoleClient(
+            settings: settings,
+            auth: auth,
+            urlSession: CookieSession.makeURLSession(),
+            transportFactory: { _ in
+                let mock = MockWebSocketTransport()
+                mocks.append(mock)
+                return mock
+            }
+        )
+        console.machines = [
+            RemoteMachine(
+                machineID: "SG_HAND",
+                name: "HAND-PAINTERS",
+                online: true,
+                sessionCount: 0,
+                os: "Windows",
+                consoleUser: "",
+                groups: [],
+                hostname: "HAND-PAINTERS",
+                wanIP: ""
+            )
+        ]
+
+        console.connect()
+        try await waitUntil(timeout: 1) { mocks.count == 1 && mocks[0].sent.count >= 1 }
+        mocks[0].enqueue(.text(#"{"code":1}"#))
+        mocks[0].enqueue(.text(#"{"transientTechUser":{"uniqueID":1,"displayName":"Taney","username":"taney","emailAddress":"","permissions":{"canRemoteAccess":true,"canRemoteSupport":true}}}"#))
+        try await waitUntil(timeout: 2) { console.isReady }
+
+        let abort = NSError(
+            domain: NSPOSIXErrorDomain,
+            code: 53,
+            userInfo: [NSLocalizedDescriptionKey: "The operation couldn't be completed. Software caused connection abort"]
+        )
+        console.noteLifecyclePause()
+        console.suspendForBackground()
+        mocks[0].fail(abort)
+
+        XCTAssertNil(console.lastError)
+        XCTAssertTrue(console.isPaused)
+        XCTAssertFalse(console.connectionDetail.localizedCaseInsensitiveContains("abort"))
+        XCTAssertFalse(console.connectionDetail.localizedCaseInsensitiveContains("error"))
+        XCTAssertEqual(console.machines.count, 1)
+
+        console.resumeAfterForeground()
+        XCTAssertTrue(console.isReconnecting)
+        XCTAssertNil(console.lastError)
+        XCTAssertEqual(console.machines.first?.displayName, "HAND-PAINTERS")
+
+        try await waitUntil(timeout: 1) { mocks.count == 2 && mocks[1].sent.count >= 1 }
+        mocks[1].enqueue(.text(#"{"code":1}"#))
+        mocks[1].enqueue(.text(#"{"transientTechUser":{"uniqueID":1,"displayName":"Taney","username":"taney","emailAddress":"","permissions":{"canRemoteAccess":true,"canRemoteSupport":true}}}"#))
+        try await waitUntil(timeout: 2) { console.isReady }
+        XCTAssertNil(console.lastError)
+        XCTAssertFalse(console.isPaused)
+        XCTAssertEqual(console.machines.count, 1)
+        console.disconnect()
+    }
+
+    func testAppModelBackgroundDoesNotSurfaceAbortBanner() {
+        let model = AppModel()
+        model.isAuthenticated = true
+        model.console.machines = [
+            RemoteMachine(
+                machineID: "SG_1",
+                name: "GJLATS1 - Terminal Server",
+                online: true,
+                sessionCount: 0,
+                os: "Windows",
+                consoleUser: "",
+                groups: [],
+                hostname: "",
+                wanIP: ""
+            )
+        ]
+        model.handleScenePhase(.inactive)
+        model.handleScenePhase(.background)
+        XCTAssertTrue(model.console.isPaused)
+        XCTAssertNil(model.console.lastError)
+        XCTAssertFalse(model.console.connectionDetail.localizedCaseInsensitiveContains("abort"))
+        XCTAssertEqual(model.console.machines.count, 1)
+    }
+
+    private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTFail("Condition not met before timeout")
     }
 }
 

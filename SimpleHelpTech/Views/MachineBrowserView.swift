@@ -6,10 +6,11 @@ struct MachineBrowserView: View {
     @State private var search = ""
     @State private var onlineOnly = false
     @State private var groupFilter = "All groups"
+    @State private var inspectorMachine: RemoteMachine?
 
     var body: some View {
         let _ = model.consoleTick
-        List(selection: $selectedMachine) {
+        List {
             Section {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
@@ -20,7 +21,7 @@ struct MachineBrowserView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if !model.console.isReady {
+                    if model.console.lastError != nil || (!model.console.isReady && !model.console.isReconnecting && !model.console.isPaused) {
                         Button("Retry") {
                             model.console.retry()
                         }
@@ -29,20 +30,47 @@ struct MachineBrowserView: View {
                 }
             }
             ForEach(filtered) { machine in
-                NavigationLink(value: machine) {
-                    MachineCard(machine: machine)
-                }
-                .tag(machine)
-                .swipeActions {
-                    Button("Connect") {
-                        model.openSession(targetID: machine.machineID, title: machine.displayName)
+                HStack(spacing: 8) {
+                    Button {
+                        selectedMachine = machine
+                        model.connect(to: machine)
+                    } label: {
+                        MachineCard(machine: machine)
                     }
-                    .tint(.accentColor)
+                    .buttonStyle(.plain)
+                    .disabled(!machine.online)
+
+                    if machine.online {
+                        Button("Connect") {
+                            selectedMachine = machine
+                            model.connect(to: machine)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+
+                    Button {
+                        selectedMachine = machine
+                        inspectorMachine = machine
+                    } label: {
+                        Image(systemName: "info.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Details for \(machine.displayName)")
+                }
+                .swipeActions {
+                    if machine.online {
+                        Button("Connect") {
+                            selectedMachine = machine
+                            model.connect(to: machine)
+                        }
+                        .tint(.accentColor)
+                    }
                 }
             }
         }
         .navigationTitle("Machines")
-        .navigationDestination(for: RemoteMachine.self) { machine in
+        .navigationDestination(item: $inspectorMachine) { machine in
             MachineInspectorView(machine: machine)
         }
         .searchable(text: $search, prompt: "Search machines")
@@ -69,11 +97,9 @@ struct MachineBrowserView: View {
 
     private var statusTitle: String {
         if model.console.isReady { return "Console connected" }
-        if model.console.connectionDetail.localizedCaseInsensitiveContains("fail")
-            || model.console.connectionDetail.localizedCaseInsensitiveContains("closed")
-            || model.console.connectionDetail.localizedCaseInsensitiveContains("error") {
-            return "Connection error"
-        }
+        if model.console.isReconnecting { return "Reconnecting" }
+        if model.console.isPaused { return "Console paused" }
+        if model.console.lastError != nil { return "Connection error" }
         if model.console.connectionDetail.localizedCaseInsensitiveContains("auth")
             || model.console.connectionDetail.localizedCaseInsensitiveContains("credential") {
             return "Authenticating"
@@ -129,6 +155,7 @@ struct MachineCard: View {
             }
         }
         .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 
     private var osIcon: String {
@@ -148,7 +175,7 @@ struct MachineInspectorView: View {
         List {
             Section {
                 Button {
-                    model.openSession(targetID: machine.machineID, title: machine.displayName)
+                    model.connect(to: machine)
                 } label: {
                     Label("Connect", systemImage: "display")
                 }

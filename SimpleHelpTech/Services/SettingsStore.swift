@@ -14,6 +14,10 @@ final class SettingsStore {
         didSet { UserDefaults.standard.set(biometricLockEnabled, forKey: "settings.biometricLockEnabled") }
     }
 
+    var biometricLockTimeout: BiometricLockTimeout {
+        didSet { UserDefaults.standard.set(biometricLockTimeout.rawValue, forKey: "settings.biometricLockTimeout") }
+    }
+
     var diagnosticsEnabled: Bool {
         didSet { UserDefaults.standard.set(diagnosticsEnabled, forKey: "settings.diagnosticsEnabled") }
     }
@@ -37,7 +41,9 @@ final class SettingsStore {
     init() {
         let defaults = UserDefaults.standard
         serverURL = defaults.string(forKey: "settings.serverURL") ?? Self.defaultServerURL
-        biometricLockEnabled = defaults.bool(forKey: "settings.biometricLockEnabled")
+        biometricLockEnabled = defaults.object(forKey: "settings.biometricLockEnabled") as? Bool ?? false
+        let timeoutRaw = defaults.object(forKey: "settings.biometricLockTimeout") as? Int ?? BiometricLockTimeout.fiveMinutes.rawValue
+        biometricLockTimeout = BiometricLockTimeout(rawValue: timeoutRaw) ?? .fiveMinutes
         diagnosticsEnabled = defaults.object(forKey: "settings.diagnosticsEnabled") as? Bool ?? true
     }
 

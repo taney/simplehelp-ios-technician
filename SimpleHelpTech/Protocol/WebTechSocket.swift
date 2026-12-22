@@ -32,6 +32,7 @@ final class WebTechSocket {
     private var receiveLoopRunning = false
     private var authenticated = false
     private var handshakeSent = false
+    private var closedByClient = false
     var sessionToken: String?
     var tokenSource = "none"
 
@@ -55,6 +56,7 @@ final class WebTechSocket {
         self.tokenSource = tokenSource
         handshakeSent = false
         authenticated = false
+        closedByClient = false
 
         let request = WebSocketRequestBuilder.makeRequest(
             websocketURL: url,
@@ -68,15 +70,17 @@ final class WebTechSocket {
             self?.handleOpen(protocolName)
         }
         transport.onClose = { [weak self] code, reason in
-            self?.log("didClose code=\(code) reason=\(reason)")
-            self?.setState(.closed, "didClose code=\(code) reason=\(reason)")
+            guard let self, !self.closedByClient else { return }
+            self.log("didClose code=\(code) reason=\(reason)")
+            self.setState(.closed, "didClose code=\(code) reason=\(reason)")
         }
         transport.onComplete = { [weak self] error in
+            guard let self, !self.closedByClient else { return }
             if let error {
-                self?.log("didComplete error=\(self?.describe(error) ?? error.localizedDescription)")
-                self?.setState(.failed, "didComplete error=\(self?.describe(error) ?? error.localizedDescription)")
+                self.log("didComplete error=\(self.describe(error))")
+                self.setState(.failed, "didComplete error=\(self.describe(error))")
             } else {
-                self?.log("didComplete error=none")
+                self.log("didComplete error=none")
             }
         }
         self.transport = transport
@@ -86,6 +90,7 @@ final class WebTechSocket {
     }
 
     func close() {
+        closedByClient = true
         transport?.onOpen = nil
         transport?.onClose = nil
         transport?.onComplete = nil
@@ -149,6 +154,10 @@ final class WebTechSocket {
                 let message = try await transport.receive()
                 await handle(message)
             } catch {
+                if closedByClient {
+                    receiveLoopRunning = false
+                    return
+                }
                 setState(.closed, "Receive failed: \(describe(error))")
                 receiveLoopRunning = false
                 return

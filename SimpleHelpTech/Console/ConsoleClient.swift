@@ -5,9 +5,11 @@ final class ConsoleClient: WebTechSocketDelegate {
     private let settings: SettingsStore
     private let auth: AuthClient
     private let urlSession: URLSession
+    private let transportFactory: (URLRequest) -> WebSocketTransporting
     private var socket: WebTechSocket?
     private var conv = 0
     private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
+    private var expectingLifecycleDisconnect = false
 
     var user: TechUser?
     var machines: [RemoteMachine] = []
@@ -15,26 +17,78 @@ final class ConsoleClient: WebTechSocketDelegate {
     var sessions: [SupportSessionInfo] = []
     var connectionDetail = "Disconnected"
     var isReady = false
+    var isReconnecting = false
+    var isPaused = false
+    var lastError: String?
     var onChange: (() -> Void)?
 
-    init(settings: SettingsStore, auth: AuthClient, urlSession: URLSession) {
+    init(
+        settings: SettingsStore,
+        auth: AuthClient,
+        urlSession: URLSession,
+        transportFactory: @escaping (URLRequest) -> WebSocketTransporting = { URLSessionWebSocketTransport(request: $0) }
+    ) {
         self.settings = settings
         self.auth = auth
         self.urlSession = urlSession
+        self.transportFactory = transportFactory
     }
 
     func retry() {
+        expectingLifecycleDisconnect = false
+        isPaused = false
+        isReconnecting = true
+        lastError = nil
         connectionDetail = "Retrying console connection"
         notify()
         connect()
     }
 
+    func noteLifecyclePause() {
+        expectingLifecycleDisconnect = true
+        DiagnosticsLog.shared.log("console", "Scene inactive; treating socket abort as expected")
+    }
+
+    func clearLifecyclePause() {
+        expectingLifecycleDisconnect = false
+        isPaused = false
+    }
+
+    func suspendForBackground() {
+        expectingLifecycleDisconnect = true
+        isPaused = true
+        isReconnecting = false
+        lastError = nil
+        isReady = false
+        connectionDetail = machines.isEmpty ? "Console paused" : "Console paused · \(machines.count) machines"
+        DiagnosticsLog.shared.log("console", "Suspending console socket for background")
+        notify()
+        closeSocket(keepLists: true)
+    }
+
+    func resumeAfterForeground() {
+        expectingLifecycleDisconnect = false
+        isPaused = false
+        lastError = nil
+        if isReady {
+            notify()
+            return
+        }
+        isReconnecting = true
+        connectionDetail = machines.isEmpty ? "Reconnecting console" : "Reconnecting · \(machines.count) machines"
+        DiagnosticsLog.shared.log("console", "Foreground reconnect starting")
+        notify()
+        connect()
+    }
+
     func connect() {
-        disconnect()
+        closeSocket(keepLists: true)
+        expectingLifecycleDisconnect = false
         let socket = WebTechSocket(
             url: settings.websocketURL,
             serverURL: settings.normalizedServerURL,
-            host: settings.host
+            host: settings.host,
+            transportFactory: transportFactory
         )
         socket.delegate = self
         self.socket = socket
@@ -43,12 +97,26 @@ final class ConsoleClient: WebTechSocketDelegate {
     }
 
     func disconnect() {
+        expectingLifecycleDisconnect = false
+        isPaused = false
+        isReconnecting = false
+        closeSocket(keepLists: false)
+        isReady = false
+        connectionDetail = "Disconnected"
+    }
+
+    private func closeSocket(keepLists: Bool) {
         socket?.delegate = nil
         socket?.close()
         socket = nil
         isReady = false
         pending.values.forEach { $0.resume(throwing: AuthError.transport("Console disconnected.")) }
         pending.removeAll()
+        if !keepLists {
+            machines = []
+            customers = []
+            sessions = []
+        }
     }
 
     func refreshAll() async {
@@ -123,6 +191,10 @@ final class ConsoleClient: WebTechSocketDelegate {
         Task { @MainActor in
             self.user = TechUser.parse(user)
             self.isReady = true
+            self.isReconnecting = false
+            self.isPaused = false
+            self.lastError = nil
+            self.expectingLifecycleDisconnect = false
             self.connectionDetail = "Loading machines"
             self.notify()
             await self.refreshAll()
@@ -139,9 +211,22 @@ final class ConsoleClient: WebTechSocketDelegate {
 
     nonisolated func socket(_ socket: WebTechSocket, didChangeState state: WebTechSocketState, detail: String) {
         Task { @MainActor in
+            if (state == .closed || state == .failed) && (self.expectingLifecycleDisconnect || self.isPaused || ConnectionLifecycle.isBackgroundAbort(detail)) {
+                self.isReady = false
+                self.isReconnecting = false
+                if self.isPaused || self.expectingLifecycleDisconnect {
+                    self.connectionDetail = self.machines.isEmpty ? "Console paused" : "Console paused · \(self.machines.count) machines"
+                    self.lastError = nil
+                    DiagnosticsLog.shared.log("console", "Ignored lifecycle disconnect: \(detail)")
+                    self.notify()
+                    return
+                }
+            }
             self.connectionDetail = detail
             if state == .closed || state == .failed {
                 self.isReady = false
+                self.isReconnecting = false
+                self.lastError = detail
             }
             self.notify()
         }

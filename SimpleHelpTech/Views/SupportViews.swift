@@ -33,30 +33,55 @@ struct ActiveSessionsView: View {
 
     var body: some View {
         let _ = model.consoleTick
-        List(model.console.sessions) { session in
-            VStack(alignment: .leading, spacing: 6) {
-                Text(session.customer?.displayName ?? session.sessionID).font(.headline)
-                Text(session.sessionID).font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    if let customerID = session.customer?.customerID {
-                        Button("Open") {
-                            model.openSession(targetID: customerID, title: session.customer?.displayName ?? "Session")
+        List {
+            if !model.localSessions.isEmpty {
+                Section("Remote Access") {
+                    ForEach(model.localSessions) { session in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(session.title).font(.headline)
+                            Text(session.status).font(.caption).foregroundStyle(.secondary)
+                            HStack {
+                                Button("Open") {
+                                    model.openSession(targetID: session.targetID, title: session.title)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                Button("End", role: .destructive) {
+                                    model.endLocalSession(session)
+                                }
+                                .buttonStyle(.bordered)
+                            }
                         }
-                        .buttonStyle(.bordered)
+                        .padding(.vertical, 4)
                     }
-                    Button("End", role: .destructive) {
-                        Task { await model.console.endSupportSession(session.sessionID) }
-                    }
-                    .buttonStyle(.bordered)
                 }
             }
-            .padding(.vertical, 4)
+            Section("Support") {
+                ForEach(model.console.sessions) { session in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(session.customer?.displayName ?? session.sessionID).font(.headline)
+                        Text(session.sessionID).font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            if let customerID = session.customer?.customerID {
+                                Button("Open") {
+                                    model.openSession(targetID: customerID, title: session.customer?.displayName ?? "Session")
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                            Button("End", role: .destructive) {
+                                Task { await model.console.endSupportSession(session.sessionID) }
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
         }
         .navigationTitle("Active Sessions")
         .refreshable { await model.console.reloadSessions() }
         .overlay {
-            if model.console.sessions.isEmpty {
-                ContentUnavailableView("No active sessions", systemImage: "rectangle.on.rectangle", description: Text("Support sessions will appear here."))
+            if model.localSessions.isEmpty && model.console.sessions.isEmpty {
+                ContentUnavailableView("No active sessions", systemImage: "rectangle.on.rectangle", description: Text("Remote sessions will appear here."))
             }
         }
     }

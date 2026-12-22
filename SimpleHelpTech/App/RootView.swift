@@ -16,7 +16,9 @@ struct RootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .fullScreenCover(item: Binding(
             get: { model.sessionLaunch },
-            set: { model.sessionLaunch = $0 }
+            set: { newValue in
+                model.sessionLaunch = newValue
+            }
         )) { launch in
             NativeSessionView(launch: launch)
                 .environment(model)

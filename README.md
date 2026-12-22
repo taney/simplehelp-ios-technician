@@ -37,7 +37,7 @@ Run the **SimpleHelpTech** scheme on an iPhone, iPhone Duo, or iPad simulator, o
 ## App features
 
 - Native login, MFA, password reset, logout, and remembered-device handshake.
-- Live Remote Access machine list with search, group filter, online state, and one-tap connect.
+- Live Remote Access machine list with search, group filter, online state, and one-tap connect that opens a native session immediately.
 - Support queue connect and active session terminate.
 - Native remote desktop: `SHWB` and JSON PNG tiles, multi-monitor switching, pinch-zoom canvas, trackpad and direct-touch modes, technician key bar, clipboard, Ctrl+Alt+Del, and machine-password prompt.
 - Native ANSI terminal on the same session socket, with post-resize rows/cols and Windows vs Unix shell selection.
@@ -50,7 +50,7 @@ xcodegen generate
 xcodebuild -project SimpleHelpTech.xcodeproj -scheme SimpleHelpTech -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` single/batch parser, plane 0/1/2 multiplexer, Java keycode mapper, and auth/handshake payload encoding.
+Unit tests cover the `SHWB` single/batch parser, plane 0/1/2 multiplexer, Java keycode mapper, auth/handshake payload encoding, machine-tap session `connectTo`, and background abort reconnect.
 
 ## GitHub Actions IPA
 
@@ -61,7 +61,7 @@ On `macos-latest` the workflow:
 1. Installs XcodeGen and generates `SimpleHelpTech.xcodeproj`.
 2. Runs the unit tests on an iPhone simulator.
 3. Builds a Release `iphoneos` binary with `CODE_SIGNING_ALLOWED=NO`.
-4. Packages `SimpleHelpTech-unsigned.ipa` (`Payload/SimpleHelpTech.app`).
+4. Packages `SimpleHelpTech-v<version>-b<build>-unsigned.ipa` (`Payload/SimpleHelpTech.app`).
 5. Uploads the unsigned IPA as the `SimpleHelpTech-unsigned-ipa` artifact.
 
 Version tags (`v*`) and `workflow_dispatch` also publish the IPA files to a GitHub Release.
