@@ -123,3 +123,25 @@ enum SessionLayoutMode: String, Equatable {
     case terminal
     case split
 }
+
+enum SessionChrome {
+    static let expandedToolbarHeight: CGFloat = 92
+    static let collapsedHandleSize = CGSize(width: 52, height: 36)
+
+    static func exclusionRect(in size: CGSize, expanded: Bool) -> CGRect {
+        if expanded {
+            return CGRect(x: 0, y: 0, width: size.width, height: min(expandedToolbarHeight, size.height))
+        }
+        let handle = collapsedHandleSize
+        return CGRect(
+            x: max(size.width - handle.width - 12, 0),
+            y: 8,
+            width: handle.width,
+            height: handle.height
+        )
+    }
+
+    static func pointerHotspotOrigin(for tip: CGPoint) -> CGPoint {
+        tip
+    }
+}

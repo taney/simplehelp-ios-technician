@@ -5,6 +5,7 @@ struct RemoteCanvasView: UIViewRepresentable {
     @ObservedObject var session: SessionClient
     var fitToken: Int
     var oneToOneToken: Int
+    var chromeExclusion: CGRect
     @Environment(\.displayScale) private var displayScale
 
     func makeUIView(context: Context) -> RemoteCanvasContainer {
@@ -18,6 +19,7 @@ struct RemoteCanvasView: UIViewRepresentable {
         uiView.session = session
         uiView.inputMode = session.inputMode
         uiView.displayScale = displayScale
+        uiView.chromeExclusion = chromeExclusion
         uiView.isUserInteractionEnabled = true
         let displaySize = session.selectedDisplay?.logicalBounds.cgSize
             ?? CGSize(width: session.framebuffer.width, height: session.framebuffer.height)
@@ -44,6 +46,7 @@ struct RemoteCanvasView: UIViewRepresentable {
 final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     weak var session: SessionClient?
     var displayScale: CGFloat = 2
+    var chromeExclusion: CGRect = .zero
     var inputMode: SessionInputMode = .trackpad {
         didSet { applyInputMode() }
     }
@@ -51,7 +54,7 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
-    private let cursorView = UIView()
+    private let cursorView = PointerCursorView()
     private let touchOverlay = CanvasTouchOverlay()
     private var displaySize: CGSize = .zero
     private var lastTrackpadPoint: CGPoint?
@@ -88,20 +91,7 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         imageView.layer.magnificationFilter = .nearest
         scrollView.addSubview(imageView)
 
-        cursorView.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.9)
-        cursorView.layer.cornerRadius = 7
-        cursorView.layer.borderColor = UIColor.black.cgColor
-        cursorView.layer.borderWidth = 1
         cursorView.isUserInteractionEnabled = false
-        cursorView.frame = CGRect(x: 0, y: 0, width: 14, height: 14)
-        let crosshair = UIView(frame: CGRect(x: 6, y: -6, width: 2, height: 26))
-        crosshair.backgroundColor = .white
-        crosshair.isUserInteractionEnabled = false
-        let crosshairH = UIView(frame: CGRect(x: -6, y: 6, width: 26, height: 2))
-        crosshairH.backgroundColor = .white
-        crosshairH.isUserInteractionEnabled = false
-        cursorView.addSubview(crosshair)
-        cursorView.addSubview(crosshairH)
         addSubview(cursorView)
 
         touchOverlay.backgroundColor = .clear
@@ -157,10 +147,19 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         }
     }
 
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if chromeExclusion.contains(point) {
+            return nil
+        }
+        return super.hitTest(point, with: event)
+    }
+
     func updateCursor(_ point: CGPoint, visible: Bool) {
         cursorView.isHidden = !visible
-        let viewPoint = imageView.convert(point, to: self)
-        cursorView.center = viewPoint
+        let tip = imageView.convert(point, to: self)
+        let origin = SessionChrome.pointerHotspotOrigin(for: tip)
+        cursorView.frame = CGRect(origin: origin, size: PointerCursorView.size)
+        cursorView.applyScale(displayScale)
         bringSubviewToFront(cursorView)
         bringSubviewToFront(touchOverlay)
     }
@@ -247,6 +246,8 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
             }
             if let target {
                 click(at: target, button: SHMsg.buttonLeft, native: 0)
+                let ripplePoint = inputMode == .direct ? viewPoint : imageView.convert(session.cursor, to: self)
+                showRipple(at: ripplePoint)
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
         }
@@ -306,6 +307,8 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         let target = inputMode == .direct ? remotePoint(fromView: viewPoint) : session.cursor
         guard let target else { return }
         click(at: target, button: SHMsg.buttonRight, native: 2)
+        let ripplePoint = inputMode == .direct ? viewPoint : imageView.convert(session.cursor, to: self)
+        showRipple(at: ripplePoint)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
@@ -352,14 +355,16 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
     }
 
     private func showRipple(at point: CGPoint) {
-        let ripple = UIView(frame: CGRect(x: 0, y: 0, width: 18, height: 18))
+        let ripple = UIView(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
         ripple.center = point
-        ripple.backgroundColor = UIColor.white.withAlphaComponent(0.35)
-        ripple.layer.cornerRadius = 9
+        ripple.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.18)
+        ripple.layer.borderColor = UIColor.white.withAlphaComponent(0.9).cgColor
+        ripple.layer.borderWidth = 1.5
+        ripple.layer.cornerRadius = 8
         ripple.isUserInteractionEnabled = false
         addSubview(ripple)
-        UIView.animate(withDuration: 0.28, animations: {
-            ripple.transform = CGAffineTransform(scaleX: 2.4, y: 2.4)
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut], animations: {
+            ripple.transform = CGAffineTransform(scaleX: 2.6, y: 2.6)
             ripple.alpha = 0
         }, completion: { _ in
             ripple.removeFromSuperview()
@@ -367,8 +372,74 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
     }
 }
 
+final class PointerCursorView: UIView {
+    static let size = CGSize(width: 22, height: 26)
+
+    private let fillLayer = CAShapeLayer()
+    private let strokeLayer = CAShapeLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: CGRect(origin: .zero, size: Self.size))
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        isOpaque = false
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.28
+        layer.shadowRadius = 1.6
+        layer.shadowOffset = CGSize(width: 0.4, height: 0.8)
+        layer.shouldRasterize = false
+
+        let path = Self.pointerPath()
+        fillLayer.path = path
+        fillLayer.fillColor = UIColor(red: 0x11 / 255, green: 0x18 / 255, blue: 0x27 / 255, alpha: 1).cgColor
+        fillLayer.strokeColor = UIColor.clear.cgColor
+        strokeLayer.path = path
+        strokeLayer.fillColor = UIColor.clear.cgColor
+        strokeLayer.strokeColor = UIColor.white.cgColor
+        strokeLayer.lineWidth = 1.75
+        strokeLayer.lineJoin = .round
+        strokeLayer.lineCap = .round
+        layer.addSublayer(fillLayer)
+        layer.addSublayer(strokeLayer)
+        applyScale(traitCollection.displayScale)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func applyScale(_ scale: CGFloat) {
+        let resolved = max(scale, 1)
+        contentScaleFactor = resolved
+        layer.contentsScale = resolved
+        fillLayer.contentsScale = resolved
+        strokeLayer.contentsScale = resolved
+        fillLayer.shouldRasterize = false
+        strokeLayer.shouldRasterize = false
+        layer.shouldRasterize = false
+    }
+
+    private static func pointerPath() -> CGPath {
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 0.8, y: 0.8))
+        path.addLine(to: CGPoint(x: 0.8, y: 20.4))
+        path.addLine(to: CGPoint(x: 6.1, y: 15.6))
+        path.addLine(to: CGPoint(x: 9.6, y: 24.4))
+        path.addLine(to: CGPoint(x: 13.0, y: 23.0))
+        path.addLine(to: CGPoint(x: 9.4, y: 14.2))
+        path.addLine(to: CGPoint(x: 16.6, y: 14.2))
+        path.close()
+        return path.cgPath
+    }
+}
+
 final class CanvasTouchOverlay: UIView {
     weak var container: RemoteCanvasContainer?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if container?.chromeExclusion.contains(point) == true {
+            return nil
+        }
+        return super.hitTest(point, with: event)
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         container?.handleTouchesBegan(touches, event: event)

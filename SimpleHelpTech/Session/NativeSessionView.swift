@@ -53,7 +53,7 @@ struct SessionHostView: View {
 
     @State private var fitToken = 0
     @State private var oneToOneToken = 0
-    @State private var hudDimmed = false
+    @State private var toolbarExpanded = true
     @State private var showClipboard = false
     @State private var showDiagnostics = false
     @State private var showKeyboard = false
@@ -65,16 +65,11 @@ struct SessionHostView: View {
     var body: some View {
         GeometryReader { proxy in
             let wide = proxy.size.width >= 900 || horizontalSizeClass == .regular
-            ZStack(alignment: .topTrailing) {
+            let chromeExclusion = SessionChrome.exclusionRect(in: proxy.size, expanded: toolbarExpanded)
+            ZStack {
                 Color.black.ignoresSafeArea()
                     .allowsHitTesting(false)
-                sessionContent(size: proxy.size, wide: wide)
-
-                floatingPill(wide: wide)
-                    .padding(.top, 10)
-                    .padding(.trailing, 10)
-                    .frame(maxWidth: min(proxy.size.width - 16, 640), alignment: .trailing)
-                    .opacity(hudDimmed ? 0.28 : 1)
+                sessionContent(size: proxy.size, wide: wide, chromeExclusion: chromeExclusion)
 
                 if session.framebufferImage == nil && !session.needsMachinePassword && session.layoutMode == .desktop {
                     connectingOverlay
@@ -84,13 +79,19 @@ struct SessionHostView: View {
                     passwordSheet
                 }
             }
+            .overlay(alignment: .topTrailing) {
+                sessionToolbar(wide: wide, width: proxy.size.width)
+                    .padding(.top, 10)
+                    .padding(.trailing, 10)
+                    .zIndex(10)
+            }
         }
         .statusBarHidden(true)
         .sheet(isPresented: $showClipboard) { clipboardSheet }
         .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
-        .onReceive(Timer.publish(every: 2.5, on: .main, in: .common).autoconnect()) { _ in
-            if Date().timeIntervalSince(lastInteraction) > 3.5 {
-                withAnimation { hudDimmed = true }
+        .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
+            if toolbarExpanded, Date().timeIntervalSince(lastInteraction) > 3.5 {
+                withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = false }
             }
         }
         .onChange(of: session.isTerminated) { _, terminated in
@@ -99,18 +100,18 @@ struct SessionHostView: View {
     }
 
     @ViewBuilder
-    private func sessionContent(size: CGSize, wide: Bool) -> some View {
+    private func sessionContent(size: CGSize, wide: Bool, chromeExclusion: CGRect) -> some View {
         switch session.layoutMode {
         case .split:
             if wide {
                 HStack(spacing: 0) {
-                    canvasStack
+                    canvasStack(chromeExclusion: chromeExclusion)
                     NativeTerminalView(session: session, terminal: session.terminal)
                         .frame(width: size.width * 0.42)
                 }
             } else {
                 VStack(spacing: 0) {
-                    canvasStack
+                    canvasStack(chromeExclusion: chromeExclusion)
                     NativeTerminalView(session: session, terminal: session.terminal)
                         .frame(height: size.height * 0.42)
                 }
@@ -118,13 +119,13 @@ struct SessionHostView: View {
         case .terminal:
             NativeTerminalView(session: session, terminal: session.terminal)
         case .desktop:
-            canvasStack
+            canvasStack(chromeExclusion: chromeExclusion)
         }
     }
 
-    private var canvasStack: some View {
+    private func canvasStack(chromeExclusion: CGRect) -> some View {
         ZStack(alignment: .bottom) {
-            RemoteCanvasView(session: session, fitToken: fitToken, oneToOneToken: oneToOneToken)
+            RemoteCanvasView(session: session, fitToken: fitToken, oneToOneToken: oneToOneToken, chromeExclusion: chromeExclusion)
                 .ignoresSafeArea()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             KeyboardCaptureView(session: session, modifiers: $modifiers, terminalMode: false, wantsFocus: showKeyboard)
@@ -137,73 +138,92 @@ struct SessionHostView: View {
         }
     }
 
-    private func floatingPill(wide: Bool) -> some View {
+    @ViewBuilder
+    private func sessionToolbar(wide: Bool, width: CGFloat) -> some View {
+        if toolbarExpanded {
+            floatingPill(wide: wide, width: width)
+        } else {
+            Button {
+                bumpHUD()
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.body.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show session toolbar")
+        }
+    }
+
+    private func floatingPill(wide: Bool, width: CGFloat) -> some View {
         VStack(alignment: .trailing, spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                pillButton(session.inputMode == .trackpad ? "Trackpad" : "Touch", session.inputMode == .trackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") {
-                    session.inputMode = session.inputMode == .trackpad ? .direct : .trackpad
-                }
-                pillButton("Keyboard", "keyboard") { showKeyboard.toggle() }
-                pillButton("CAD", "lock.rectangle") {
-                    session.sendCAD()
-                    UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-                }
-                pillButton("Fit", "arrow.up.left.and.arrow.down.right") { fitToken += 1 }
-                pillButton("1:1", "1.magnifyingglass") { oneToOneToken += 1 }
-                pillButton(session.layoutMode == .terminal ? "Desktop" : "Terminal", "terminal") {
-                    if session.layoutMode == .terminal {
-                        session.showDesktop()
-                    } else {
-                        session.openTerminal()
+                HStack(spacing: 8) {
+                    pillButton(session.inputMode == .trackpad ? "Trackpad" : "Touch", session.inputMode == .trackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") {
+                        session.inputMode = session.inputMode == .trackpad ? .direct : .trackpad
                     }
-                }
-                pillButton(session.layoutMode == .split ? "Unsplit" : "Split", "rectangle.split.2x1") {
-                    if session.layoutMode == .split {
-                        session.showDesktop()
-                    } else {
-                        session.openSplitTerminal()
-                    }
-                }
-                Menu {
-                    Button("Clipboard") { showClipboard = true }
-                    Button("Ctrl+Alt+Del") {
+                    pillButton("Keyboard", "keyboard") { showKeyboard.toggle() }
+                    pillButton("CAD", "lock.rectangle") {
                         session.sendCAD()
                         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
                     }
-                    Button(session.layoutMode == .terminal ? "Show Desktop" : "Terminal") {
+                    pillButton("Fit", "arrow.up.left.and.arrow.down.right") { fitToken += 1 }
+                    pillButton("1:1", "1.magnifyingglass") { oneToOneToken += 1 }
+                    pillButton(session.layoutMode == .terminal ? "Desktop" : "Terminal", "terminal") {
                         if session.layoutMode == .terminal {
                             session.showDesktop()
                         } else {
                             session.openTerminal()
                         }
                     }
-                    Button(session.layoutMode == .split ? "Exit Split" : "Split Desktop + Terminal") {
+                    pillButton(session.layoutMode == .split ? "Unsplit" : "Split", "rectangle.split.2x1") {
                         if session.layoutMode == .split {
                             session.showDesktop()
                         } else {
                             session.openSplitTerminal()
                         }
                     }
-                    if session.displays.count > 1 {
-                        ForEach(session.displays) { display in
-                            Button(display.title) { session.selectDisplay(display.index) }
+                    Menu {
+                        Button("Clipboard") { showClipboard = true }
+                        Button("Ctrl+Alt+Del") {
+                            session.sendCAD()
+                            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
                         }
+                        Button(session.layoutMode == .terminal ? "Show Desktop" : "Terminal") {
+                            if session.layoutMode == .terminal {
+                                session.showDesktop()
+                            } else {
+                                session.openTerminal()
+                            }
+                        }
+                        Button(session.layoutMode == .split ? "Exit Split" : "Split Desktop + Terminal") {
+                            if session.layoutMode == .split {
+                                session.showDesktop()
+                            } else {
+                                session.openSplitTerminal()
+                            }
+                        }
+                        if session.displays.count > 1 {
+                            ForEach(session.displays) { display in
+                                Button(display.title) { session.selectDisplay(display.index) }
+                            }
+                        }
+                        Button("Diagnostics") { showDiagnostics = true }
+                        Button("Disconnect", role: .destructive) {
+                            session.endSession()
+                            dismiss()
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle.fill")
+                            .font(.title3)
+                            .padding(8)
                     }
-                    Button("Diagnostics") { showDiagnostics = true }
-                    Button("Disconnect", role: .destructive) {
-                        session.endSession()
-                        dismiss()
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle.fill")
-                        .font(.title3)
-                        .padding(8)
                 }
+                .padding(8)
             }
-            .padding(8)
-            }
-            .frame(height: 44)
+            .frame(maxWidth: min(width - 16, 640), maxHeight: 44)
             .background(.ultraThinMaterial, in: Capsule())
 
             Text(session.cadStatus.isEmpty ? (session.machineTitle.isEmpty ? session.status : session.machineTitle) : session.cadStatus)
@@ -213,6 +233,8 @@ struct SessionHostView: View {
                 .background(.ultraThinMaterial, in: Capsule())
                 .allowsHitTesting(false)
         }
+        .contentShape(Rectangle())
+        .onTapGesture { bumpHUD() }
     }
 
     private var accessoryBar: some View {
@@ -356,7 +378,7 @@ struct SessionHostView: View {
 
     private func bumpHUD() {
         lastInteraction = Date()
-        withAnimation { hudDimmed = false }
+        withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = true }
     }
 }
 

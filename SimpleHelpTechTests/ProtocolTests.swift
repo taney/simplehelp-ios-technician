@@ -875,6 +875,25 @@ final class SessionInputProtocolTests: XCTestCase {
         XCTAssertEqual(directClick["payload"]["payload"]["point"]["y"].int, 201)
     }
 
+    func testToolbarChromeExclusionAndPointerHotspot() {
+        let size = CGSize(width: 390, height: 844)
+        let expanded = SessionChrome.exclusionRect(in: size, expanded: true)
+        XCTAssertEqual(expanded.origin, .zero)
+        XCTAssertEqual(expanded.width, 390)
+        XCTAssertEqual(expanded.height, SessionChrome.expandedToolbarHeight)
+        XCTAssertTrue(expanded.contains(CGPoint(x: 200, y: 20)))
+        XCTAssertFalse(expanded.contains(CGPoint(x: 200, y: 200)))
+
+        let collapsed = SessionChrome.exclusionRect(in: size, expanded: false)
+        XCTAssertEqual(collapsed.width, SessionChrome.collapsedHandleSize.width)
+        XCTAssertEqual(collapsed.height, SessionChrome.collapsedHandleSize.height)
+        XCTAssertTrue(collapsed.contains(CGPoint(x: 370, y: 20)))
+        XCTAssertFalse(collapsed.contains(CGPoint(x: 40, y: 20)))
+
+        let tip = CGPoint(x: 80, y: 120)
+        XCTAssertEqual(SessionChrome.pointerHotspotOrigin(for: tip), tip)
+    }
+
     private func encodedSession(subplane: Int, payload: [String: Any]) throws -> JSONValue {
         let wrapped = PlaneMultiplexer.wrapSession(subplane: subplane, payload: payload)
         return try JSONValue.parse(JSONDict.encode(wrapped))
