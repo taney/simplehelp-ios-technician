@@ -94,16 +94,15 @@ zip -qry SimpleHelpTech-signed.ipa Payload
 
 ## Screenshots
 
-Add iPhone Duo captures here as they are taken. Suggested slots:
+These mockups use only fake demo data such as `Acme Corp`, `HQ-DC01`, `Northwind`, and `Demo Lab`.
 
-| Screen | Folded | Unfolded |
-| --- | --- | --- |
-| Login / splash | `docs/screenshots/login-folded.png` | `docs/screenshots/login-unfolded.png` |
-| Machines with nested groups | `docs/screenshots/machines-folded.png` | `docs/screenshots/machines-unfolded.png` |
-| Remote desktop | `docs/screenshots/desktop-folded.png` | `docs/screenshots/desktop-unfolded.png` |
-| Split Screen | `docs/screenshots/split-folded.png` | `docs/screenshots/split-unfolded.png` |
-| Clipboard & Vault | `docs/screenshots/vault-folded.png` | `docs/screenshots/vault-unfolded.png` |
-| Toolbox | `docs/screenshots/toolbox-folded.png` | `docs/screenshots/toolbox-unfolded.png` |
+![Machines list with nested demo groups](docs/screenshots/machines.png)
+
+![Split Screen with a demo Windows login and PowerShell terminal](docs/screenshots/split-screen.png)
+
+![Clipboard and Vault sheet with masked demo secrets](docs/screenshots/clipboard-vault.png)
+
+![Toolbox tab with group filter and sample scripts](docs/screenshots/toolbox.png)
 
 ## Tests
 
