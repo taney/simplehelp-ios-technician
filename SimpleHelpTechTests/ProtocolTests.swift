@@ -131,36 +131,60 @@ final class AuthHandshakePayloadTests: XCTestCase {
     }
 }
 
-final class MockWebSocketTransport: WebSocketTransporting {
+final class MockWebSocketTransport: WebSocketTransporting, @unchecked Sendable {
     var onOpen: ((String?) -> Void)?
     var onClose: ((Int, String) -> Void)?
     var onComplete: ((Error?) -> Void)?
-    var sent: [String] = []
+    private let lock = NSLock()
+    private var sentFrames: [String] = []
     private var incoming: [WebSocketIncoming] = []
     private var waiters: [CheckedContinuation<WebSocketIncoming, Error>] = []
+    private var closed = false
+
+    var sent: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return sentFrames
+    }
 
     func resume() {
         onOpen?(nil)
     }
 
     func send(text: String) async throws {
-        sent.append(text)
+        lock.lock()
+        sentFrames.append(text)
+        lock.unlock()
     }
 
     func receive() async throws -> WebSocketIncoming {
-        if !incoming.isEmpty {
-            return incoming.removeFirst()
-        }
-        return try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { continuation in
+            lock.lock()
+            if closed {
+                lock.unlock()
+                continuation.resume(throwing: AuthError.transport("cancelled"))
+                return
+            }
+            if !incoming.isEmpty {
+                let message = incoming.removeFirst()
+                lock.unlock()
+                continuation.resume(returning: message)
+                return
+            }
             waiters.append(continuation)
+            lock.unlock()
         }
     }
 
     func enqueue(_ message: WebSocketIncoming) {
+        lock.lock()
         if waiters.isEmpty {
             incoming.append(message)
+            lock.unlock()
         } else {
-            waiters.removeFirst().resume(returning: message)
+            let waiter = waiters.removeFirst()
+            lock.unlock()
+            waiter.resume(returning: message)
         }
     }
 
@@ -169,8 +193,11 @@ final class MockWebSocketTransport: WebSocketTransporting {
     }
 
     func fail(_ error: Error) {
+        lock.lock()
+        closed = true
         let pending = waiters
         waiters.removeAll()
+        lock.unlock()
         pending.forEach { $0.resume(throwing: error) }
     }
 }
@@ -346,6 +373,7 @@ final class ConsoleReconnectTests: XCTestCase {
         mocks[0].enqueue(.text(#"{"code":1}"#))
         mocks[0].enqueue(.text(#"{"transientTechUser":{"uniqueID":1,"displayName":"Taney","username":"taney","emailAddress":"","permissions":{"canRemoteAccess":true,"canRemoteSupport":true}}}"#))
         try await waitUntil(timeout: 2) { console.isReady }
+        replyToPendingListRequests(mocks[0])
 
         let abort = NSError(
             domain: NSPOSIXErrorDomain,
@@ -375,10 +403,20 @@ final class ConsoleReconnectTests: XCTestCase {
         mocks[1].enqueue(.text(#"{"code":1}"#))
         mocks[1].enqueue(.text(#"{"transientTechUser":{"uniqueID":1,"displayName":"Taney","username":"taney","emailAddress":"","permissions":{"canRemoteAccess":true,"canRemoteSupport":true}}}"#))
         try await waitUntil(timeout: 2) { console.isReady }
+        replyToPendingListRequests(mocks[1])
         XCTAssertNil(console.lastError)
         XCTAssertFalse(console.isPaused)
         XCTAssertEqual(console.machines.count, 1)
         console.disconnect()
+    }
+
+    private func replyToPendingListRequests(_ mock: MockWebSocketTransport) {
+        for text in mock.sent {
+            guard let json = try? JSONValue.parse(text),
+                  json["plane"].int == 0,
+                  let conv = json["payload"]["conv"].int else { continue }
+            mock.enqueue(.text(#"{"plane":0,"payload":{"conv":\#(conv),"payload":{"machines":[],"customers":[],"sessions":[]}}}"#))
+        }
     }
 
     func testAppModelBackgroundDoesNotSurfaceAbortBanner() {

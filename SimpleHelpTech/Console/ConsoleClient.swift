@@ -110,8 +110,9 @@ final class ConsoleClient: WebTechSocketDelegate {
         socket?.close()
         socket = nil
         isReady = false
-        pending.values.forEach { $0.resume(throwing: AuthError.transport("Console disconnected.")) }
+        let outstanding = pending
         pending.removeAll()
+        outstanding.values.forEach { $0.resume(throwing: AuthError.transport("Console disconnected.")) }
         if !keepLists {
             machines = []
             customers = []

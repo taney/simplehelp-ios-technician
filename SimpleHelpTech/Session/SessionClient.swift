@@ -110,8 +110,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         socket?.delegate = nil
         socket?.close()
         socket = nil
-        pending.values.forEach { $0.resume(throwing: AuthError.transport("Session disconnected.")) }
+        let outstanding = pending
         pending.removeAll()
+        outstanding.values.forEach { $0.resume(throwing: AuthError.transport("Session disconnected.")) }
     }
 
     func submitMachinePassword(_ password: String, remember: Bool) {
