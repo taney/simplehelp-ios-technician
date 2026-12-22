@@ -968,6 +968,17 @@ final class SessionInputProtocolTests: XCTestCase {
         let tree = MachineGrouping.tree(from: machines)
         XCTAssertEqual(tree.first?.name, "CWDL - CWDL CPAs")
         XCTAssertEqual(tree.first?.children.first?.name, "Servers")
+        let rows = MachineGrouping.visibleRows(
+            nodes: tree,
+            collapsed: [],
+            search: "",
+            matchingPaths: Set(MachineGrouping.allPaths(in: tree))
+        )
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(rows[0].id, "folder:CWDL - CWDL CPAs")
+        XCTAssertEqual(rows[1].id, "machine:SG_2")
+        XCTAssertEqual(rows[2].id, "folder:CWDL - CWDL CPAs / Servers")
+        XCTAssertEqual(rows[3].id, "machine:SG_1")
     }
 
     private func encodedSession(subplane: Int, payload: [String: Any]) throws -> JSONValue {

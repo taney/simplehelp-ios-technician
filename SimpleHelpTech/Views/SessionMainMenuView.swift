@@ -63,27 +63,29 @@ struct SessionMainMenuView: View {
     }
 
     private var machineList: some View {
-        let roots = MachineGrouping.tree(from: filteredMachines)
-        return List {
-            ForEach(roots) { node in
-                machineGroup(node, depth: 0)
+        List(machineRows) { row in
+            switch row {
+            case .folder(let node):
+                Text(node.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.leading, CGFloat(node.depth) * 12)
+            case .machine(let machine, let depth):
+                machineRow(machine, depth: depth)
             }
         }
         .scrollContentBackground(.hidden)
     }
 
-    private func machineGroup(_ node: MachineGroupNode, depth: Int) -> some View {
-        Section {
-            ForEach(node.machines) { machine in
-                machineRow(machine, depth: depth)
-            }
-            ForEach(node.children) { child in
-                machineGroup(child, depth: depth + 1)
-            }
-        } header: {
-            Text(node.title)
-                .padding(.leading, CGFloat(depth) * 12)
-        }
+    private var machineRows: [MachineBrowserRow] {
+        let roots = MachineGrouping.tree(from: filteredMachines)
+        let matchingPaths = Set(MachineGrouping.allPaths(in: roots))
+        return MachineGrouping.visibleRows(
+            nodes: roots,
+            collapsed: [],
+            search: search,
+            matchingPaths: matchingPaths
+        )
     }
 
     private func machineRow(_ machine: RemoteMachine, depth: Int) -> some View {
