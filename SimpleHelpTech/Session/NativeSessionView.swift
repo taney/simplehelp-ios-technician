@@ -20,7 +20,8 @@ struct NativeSessionView: View {
                 launch: launch,
                 settings: model.settings,
                 auth: model.authClient,
-                urlSession: model.urlSession
+                urlSession: model.urlSession,
+                keychain: model.keychain
             )
             sessionHolder.session = session
             session.connect()
@@ -58,6 +59,7 @@ struct SessionHostView: View {
     @State private var showKeyboard = false
     @State private var modifiers = StickyModifiers()
     @State private var machinePassword = ""
+    @State private var rememberMachinePassword = true
     @State private var lastInteraction = Date()
 
     var body: some View {
@@ -250,11 +252,19 @@ struct SessionHostView: View {
             }
             SecureField("Password", text: $machinePassword)
                 .textFieldStyle(.roundedBorder)
+                .textContentType(.password)
+            Toggle("Remember machine password", isOn: $rememberMachinePassword)
             Button("Continue") {
-                session.submitMachinePassword(machinePassword)
+                session.submitMachinePassword(machinePassword, remember: rememberMachinePassword)
                 machinePassword = ""
             }
             .buttonStyle(.borderedProminent)
+        }
+        .onAppear {
+            rememberMachinePassword = true
+            if machinePassword.isEmpty {
+                machinePassword = session.rememberedMachinePassword
+            }
         }
         .padding(20)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

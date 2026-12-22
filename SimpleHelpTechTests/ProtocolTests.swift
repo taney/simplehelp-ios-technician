@@ -437,3 +437,117 @@ final class WebSocketRequestBuilderTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Cookie"), "shelp-tc-sessionid=session-token-value")
     }
 }
+
+final class KeychainStoreTests: XCTestCase {
+    private var store: KeychainStore!
+
+    override func setUp() {
+        super.setUp()
+        store = KeychainStore(service: "me.hpconnect.SimpleHelpTech.tests.\(UUID().uuidString)")
+    }
+
+    override func tearDown() {
+        store.deleteCredentials()
+        store.deleteMachinePassword(machineID: "SG_TEST")
+        store.deleteSessionToken()
+        super.tearDown()
+    }
+
+    func testSaveLoadUpdateAndDeleteCredentials() {
+        XCTAssertNil(store.readCredentials())
+
+        let first = StoredCredentials(serverURL: "https://hpconnect.me", username: "taney", password: "secret-1")
+        XCTAssertTrue(store.saveCredentials(first))
+        XCTAssertEqual(store.readCredentials(), first)
+
+        let updated = StoredCredentials(serverURL: "https://hpconnect.me", username: "taney", password: "secret-2")
+        XCTAssertTrue(store.saveCredentials(updated))
+        XCTAssertEqual(store.readCredentials()?.password, "secret-2")
+
+        store.deleteCredentials()
+        XCTAssertNil(store.readCredentials())
+    }
+
+    func testMachinePasswordSaveLoadDelete() {
+        XCTAssertNil(store.readMachinePassword(machineID: "SG_TEST"))
+        XCTAssertTrue(store.saveMachinePassword("machine-secret", machineID: "SG_TEST"))
+        XCTAssertEqual(store.readMachinePassword(machineID: "SG_TEST"), "machine-secret")
+        XCTAssertTrue(store.saveMachinePassword("machine-secret-2", machineID: "SG_TEST"))
+        XCTAssertEqual(store.readMachinePassword(machineID: "SG_TEST"), "machine-secret-2")
+        store.deleteMachinePassword(machineID: "SG_TEST")
+        XCTAssertNil(store.readMachinePassword(machineID: "SG_TEST"))
+    }
+}
+
+final class MachineGroupingTests: XCTestCase {
+    func testGroupsByFullPathAndPutsUngroupedLast() {
+        let machines = [
+            machine("SG_2", name: "Beta", groups: ["Advisent", "AZ"], online: true),
+            machine("SG_1", name: "Alpha", groups: ["Regency Park", "Remote"], online: false),
+            machine("SG_3", name: "Solo", groups: [], online: true),
+            machine("SG_4", name: "Gamma", groups: ["Advisent", "AZ"], online: true)
+        ]
+        let sections = MachineGrouping.sections(from: MachineGrouping.filteredMachines(machines, search: "", onlineOnly: false))
+        XCTAssertEqual(sections.map(\.title), ["Advisent / AZ", "Regency Park / Remote", "Ungrouped"])
+        XCTAssertEqual(sections[0].badge, "2 / 2")
+        XCTAssertEqual(sections[1].badge, "0 / 1")
+        XCTAssertEqual(sections[2].machines.map(\.displayName), ["Solo"])
+    }
+
+    func testSearchFiltersAndExpandsMatchingGroups() {
+        let machines = [
+            machine("SG_1", name: "GJLADC1", groups: ["Regency Park", "Remote"], online: true),
+            machine("SG_2", name: "HAND-PAINTERS", groups: ["Advisent", "AZ"], online: true)
+        ]
+        let filtered = MachineGrouping.filteredMachines(machines, search: "HAND", onlineOnly: false)
+        let sections = MachineGrouping.sections(from: filtered)
+        XCTAssertEqual(sections.map(\.title), ["Advisent / AZ"])
+
+        let collapsed: Set<String> = ["Advisent / AZ", "Regency Park / Remote"]
+        XCTAssertTrue(
+            MachineGrouping.isExpanded(
+                path: "Advisent / AZ",
+                collapsed: collapsed,
+                search: "HAND",
+                matchingPaths: Set(sections.map(\.path))
+            )
+        )
+        XCTAssertFalse(
+            MachineGrouping.isExpanded(
+                path: "Regency Park / Remote",
+                collapsed: collapsed,
+                search: "",
+                matchingPaths: ["Regency Park / Remote"]
+            )
+        )
+    }
+
+    func testCollapseStatePersistsAndSmartDefaultCollapsesManyGroups() {
+        let suite = "MachineGroupingTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+
+        XCTAssertNil(MachineGrouping.loadCollapsedPaths(defaults: defaults))
+        let many = (0..<9).map { MachineGroupSection(path: "Group \($0)", machines: []) }
+        XCTAssertEqual(MachineGrouping.defaultCollapsedPaths(for: many).count, 9)
+        XCTAssertTrue(MachineGrouping.defaultCollapsedPaths(for: Array(many.prefix(3))).isEmpty)
+
+        MachineGrouping.saveCollapsedPaths(["Advisent / AZ"], defaults: defaults)
+        XCTAssertEqual(MachineGrouping.loadCollapsedPaths(defaults: defaults), ["Advisent / AZ"])
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    private func machine(_ id: String, name: String, groups: [String], online: Bool) -> RemoteMachine {
+        RemoteMachine(
+            machineID: id,
+            name: name,
+            online: online,
+            sessionCount: 0,
+            os: "Windows",
+            consoleUser: "",
+            groups: groups,
+            hostname: name,
+            wanIP: ""
+        )
+    }
+}

@@ -8,22 +8,29 @@ struct StoredCredentials: Equatable {
 }
 
 struct KeychainStore: Sendable {
-    private let service = "me.hpconnect.SimpleHelpTech.v2"
+    let service: String
 
-    func saveCredentials(_ credentials: StoredCredentials) {
-        save(account: "serverURL", value: credentials.serverURL)
-        save(account: "username", value: credentials.username)
-        save(account: "password", value: credentials.password)
+    init(service: String = "me.hpconnect.SimpleHelpTech.v2") {
+        self.service = service
+    }
+
+    @discardableResult
+    func saveCredentials(_ credentials: StoredCredentials) -> Bool {
+        let serverOK = save(account: "serverURL", value: credentials.serverURL)
+        let userOK = save(account: "username", value: credentials.username)
+        let passwordOK = save(account: "password", value: credentials.password)
+        return serverOK && userOK && passwordOK
     }
 
     func readCredentials() -> StoredCredentials? {
-        guard let server = read(account: "serverURL"),
-              let username = read(account: "username"),
-              let password = read(account: "password"),
-              !username.isEmpty else {
+        guard let username = read(account: "username"), !username.isEmpty else {
             return nil
         }
-        return StoredCredentials(serverURL: server, username: username, password: password)
+        return StoredCredentials(
+            serverURL: read(account: "serverURL") ?? "",
+            username: username,
+            password: read(account: "password") ?? ""
+        )
     }
 
     func deleteCredentials() {
@@ -52,38 +59,89 @@ struct KeychainStore: Sendable {
         delete(account: "sessionToken")
     }
 
-    private func save(account: String, value: String) {
-        delete(account: account)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            kSecValueData as String: Data(value.utf8)
-        ]
-        SecItemAdd(query as CFDictionary, nil)
+    @discardableResult
+    func saveMachinePassword(_ password: String, machineID: String) -> Bool {
+        save(account: machinePasswordAccount(machineID), value: password)
     }
 
-    private func read(account: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
+    func readMachinePassword(machineID: String) -> String? {
+        read(account: machinePasswordAccount(machineID))
+    }
+
+    func deleteMachinePassword(machineID: String) {
+        delete(account: machinePasswordAccount(machineID))
+    }
+
+    @discardableResult
+    func save(account: String, value: String) -> Bool {
+        let data = Data(value.utf8)
+        let query = baseQuery(account: account)
+        var existing: CFTypeRef?
+        let lookup = SecItemCopyMatching(query as CFDictionary, &existing)
+        let status: OSStatus
+        if lookup == errSecSuccess {
+            let attributes: [String: Any] = [
+                kSecValueData as String: data,
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            ]
+            status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        } else {
+            var add = query
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(add as CFDictionary, nil)
+            if status == errSecDuplicateItem {
+                let attributes: [String: Any] = [
+                    kSecValueData as String: data,
+                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                ]
+                let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+                logStatus(updateStatus, operation: "SecItemUpdate", account: account)
+                return updateStatus == errSecSuccess
+            }
+        }
+        logStatus(status, operation: lookup == errSecSuccess ? "SecItemUpdate" : "SecItemAdd", account: account)
+        return status == errSecSuccess
+    }
+
+    func read(account: String) -> String? {
+        var query = baseQuery(account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound {
+            return nil
+        }
+        logStatus(status, operation: "SecItemCopyMatching", account: account)
         guard status == errSecSuccess, let data = item as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
-    private func delete(account: String) {
-        let query: [String: Any] = [
+    func delete(account: String) {
+        let status = SecItemDelete(baseQuery(account: account) as CFDictionary)
+        if status != errSecSuccess && status != errSecItemNotFound {
+            logStatus(status, operation: "SecItemDelete", account: account)
+        }
+    }
+
+    private func baseQuery(account: String) -> [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(query as CFDictionary)
+    }
+
+    private func machinePasswordAccount(_ machineID: String) -> String {
+        "machinePassword.\(machineID)"
+    }
+
+    private func logStatus(_ status: OSStatus, operation: String, account: String) {
+        guard status != errSecSuccess else { return }
+        let message = "\(operation) account=\(account) OSStatus=\(status)"
+        Task { @MainActor in
+            DiagnosticsLog.shared.error("keychain", message)
+        }
     }
 }

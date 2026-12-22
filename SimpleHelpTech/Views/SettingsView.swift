@@ -29,7 +29,15 @@ struct SettingsView: View {
                         }
                     }
                 }
-                Text("Face ID / Touch ID lock is off by default. When enabled, a grace period keeps quick app switches from prompting every time. Username and password stay in the iOS Keychain for quick sign-in.")
+                Toggle("Remember password", isOn: Binding(
+                    get: { model.settings.rememberPassword },
+                    set: { model.settings.rememberPassword = $0 }
+                ))
+                Toggle("Remember machine password", isOn: Binding(
+                    get: { model.settings.rememberMachinePassword },
+                    set: { model.settings.rememberMachinePassword = $0 }
+                ))
+                Text("Face ID / Touch ID lock is off by default. When enabled, a grace period keeps quick app switches from prompting every time. Remembered passwords stay in the iOS Keychain.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

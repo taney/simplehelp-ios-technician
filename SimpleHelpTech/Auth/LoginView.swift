@@ -29,6 +29,10 @@ struct LoginView: View {
                             .textContentType(.username)
                         SecureField("Password", text: $password, prompt: Text("Password"))
                             .textContentType(.password)
+                        Toggle("Remember password", isOn: Binding(
+                            get: { model.settings.rememberPassword },
+                            set: { model.settings.rememberPassword = $0 }
+                        ))
                     }
                     Section {
                         Button(model.isAuthenticating ? "Signing in…" : "Sign In") {
@@ -37,7 +41,7 @@ struct LoginView: View {
                         }
                         .disabled(model.isAuthenticating || username.isEmpty || password.isEmpty)
 
-                        if model.keychain.readCredentials() != nil {
+                        if let stored = model.keychain.readCredentials(), !stored.password.isEmpty {
                             Button("Sign in with \(model.biometrics.biometryName())") {
                                 Task { await model.quickSignIn() }
                             }
@@ -100,6 +104,12 @@ struct LoginView: View {
                 serverURL = model.settings.serverURL
                 if let stored = model.keychain.readCredentials() {
                     username = stored.username
+                    if model.settings.rememberPassword {
+                        password = stored.password
+                    }
+                    if !stored.serverURL.isEmpty {
+                        serverURL = stored.serverURL
+                    }
                 }
                 Task { await model.prepareLogin() }
             }

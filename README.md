@@ -37,7 +37,8 @@ Run the **SimpleHelpTech** scheme on an iPhone, iPhone Duo, or iPad simulator, o
 ## App features
 
 - Native login, MFA, password reset, logout, and remembered-device handshake.
-- Live Remote Access machine list with search, group filter, online state, and one-tap connect that opens a native session immediately.
+- Live Remote Access machine list with collapsible groups, search, online state, and one-tap connect that opens a native session immediately.
+- Keychain-backed Remember password login, silent re-login when the session cookie expires, and optional remembered machine passwords.
 - Support queue connect and active session terminate.
 - Native remote desktop: `SHWB` and JSON PNG tiles, multi-monitor switching, pinch-zoom canvas, trackpad and direct-touch modes, technician key bar, clipboard, Ctrl+Alt+Del, and machine-password prompt.
 - Native ANSI terminal on the same session socket, with post-resize rows/cols and Windows vs Unix shell selection.
@@ -50,7 +51,7 @@ xcodegen generate
 xcodebuild -project SimpleHelpTech.xcodeproj -scheme SimpleHelpTech -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` single/batch parser, plane 0/1/2 multiplexer, Java keycode mapper, auth/handshake payload encoding, machine-tap session `connectTo`, and background abort reconnect.
+Unit tests cover the `SHWB` single/batch parser, plane 0/1/2 multiplexer, Java keycode mapper, auth/handshake payload encoding, machine-tap session `connectTo`, background abort reconnect, Keychain save/load/delete, and machine grouping plus search/expand state.
 
 ## GitHub Actions IPA
 

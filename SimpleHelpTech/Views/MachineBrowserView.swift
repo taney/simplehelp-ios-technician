@@ -5,8 +5,9 @@ struct MachineBrowserView: View {
     @Binding var selectedMachine: RemoteMachine?
     @State private var search = ""
     @State private var onlineOnly = false
-    @State private var groupFilter = "All groups"
     @State private var inspectorMachine: RemoteMachine?
+    @State private var collapsedGroups: Set<String> = []
+    @State private var groupsInitialized = false
 
     var body: some View {
         let _ = model.consoleTick
@@ -29,42 +30,45 @@ struct MachineBrowserView: View {
                     }
                 }
             }
-            ForEach(filtered) { machine in
-                HStack(spacing: 8) {
+            ForEach(sections) { section in
+                Section {
                     Button {
-                        selectedMachine = machine
-                        model.connect(to: machine)
+                        toggle(section.path)
                     } label: {
-                        MachineCard(machine: machine)
+                        HStack(spacing: 8) {
+                            Image(systemName: isExpanded(section.path) ? "chevron.down" : "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 12)
+                            Text(section.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                            Spacer()
+                            Text(section.badge)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.secondary.opacity(0.18), in: Capsule())
+                        }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(!machine.online)
 
-                    if machine.online {
-                        Button("Connect") {
-                            selectedMachine = machine
-                            model.connect(to: machine)
+                    if isExpanded(section.path) {
+                        ForEach(section.machines) { machine in
+                            MachineRow(
+                                machine: machine,
+                                onConnect: {
+                                    selectedMachine = machine
+                                    model.connect(to: machine)
+                                },
+                                onDetails: {
+                                    selectedMachine = machine
+                                    inspectorMachine = machine
+                                }
+                            )
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    }
-
-                    Button {
-                        selectedMachine = machine
-                        inspectorMachine = machine
-                    } label: {
-                        Image(systemName: "info.circle")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Details for \(machine.displayName)")
-                }
-                .swipeActions {
-                    if machine.online {
-                        Button("Connect") {
-                            selectedMachine = machine
-                            model.connect(to: machine)
-                        }
-                        .tint(.accentColor)
                     }
                 }
             }
@@ -78,10 +82,8 @@ struct MachineBrowserView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Toggle("Online only", isOn: $onlineOnly)
-                    Picker("Group", selection: $groupFilter) {
-                        Text("All groups").tag("All groups")
-                        ForEach(groups, id: \.self) { Text($0).tag($0) }
-                    }
+                    Button("Expand All") { expandAll() }
+                    Button("Collapse All") { collapseAll() }
                 } label: {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                 }
@@ -93,6 +95,60 @@ struct MachineBrowserView: View {
                 ContentUnavailableView("No machines", systemImage: "desktopcomputer", description: Text(model.console.connectionDetail))
             }
         }
+        .onAppear { initializeCollapsedStateIfNeeded() }
+        .onChange(of: model.console.machines.count) { _, _ in
+            initializeCollapsedStateIfNeeded()
+        }
+        .animation(.easeInOut(duration: 0.2), value: collapsedGroups)
+        .animation(.easeInOut(duration: 0.2), value: search)
+    }
+
+    private var filteredMachines: [RemoteMachine] {
+        MachineGrouping.filteredMachines(model.console.machines, search: search, onlineOnly: onlineOnly)
+    }
+
+    private var sections: [MachineGroupSection] {
+        MachineGrouping.sections(from: filteredMachines)
+    }
+
+    private var matchingPaths: Set<String> {
+        Set(sections.map(\.path))
+    }
+
+    private func isExpanded(_ path: String) -> Bool {
+        MachineGrouping.isExpanded(path: path, collapsed: collapsedGroups, search: search, matchingPaths: matchingPaths)
+    }
+
+    private func toggle(_ path: String) {
+        if collapsedGroups.contains(path) {
+            collapsedGroups.remove(path)
+        } else {
+            collapsedGroups.insert(path)
+        }
+        MachineGrouping.saveCollapsedPaths(collapsedGroups)
+    }
+
+    private func expandAll() {
+        collapsedGroups.removeAll()
+        MachineGrouping.saveCollapsedPaths(collapsedGroups)
+    }
+
+    private func collapseAll() {
+        collapsedGroups = Set(MachineGrouping.sections(from: model.console.machines).map(\.path))
+        MachineGrouping.saveCollapsedPaths(collapsedGroups)
+    }
+
+    private func initializeCollapsedStateIfNeeded() {
+        guard !model.console.machines.isEmpty else { return }
+        if let stored = MachineGrouping.loadCollapsedPaths() {
+            collapsedGroups = stored
+            groupsInitialized = true
+            return
+        }
+        guard !groupsInitialized else { return }
+        collapsedGroups = MachineGrouping.defaultCollapsedPaths(for: MachineGrouping.sections(from: model.console.machines))
+        MachineGrouping.saveCollapsedPaths(collapsedGroups)
+        groupsInitialized = true
     }
 
     private var statusTitle: String {
@@ -106,61 +162,74 @@ struct MachineBrowserView: View {
         }
         return "Connecting"
     }
-
-    private var groups: [String] {
-        Array(Set(model.console.machines.map(\.groupPath))).sorted()
-    }
-
-    private var filtered: [RemoteMachine] {
-        model.console.machines.filter { machine in
-            if onlineOnly && !machine.online { return false }
-            if groupFilter != "All groups" && machine.groupPath != groupFilter { return false }
-            if search.isEmpty { return true }
-            return [machine.displayName, machine.hostname, machine.os, machine.consoleUser, machine.machineID, machine.groupPath]
-                .joined(separator: " ")
-                .localizedCaseInsensitiveContains(search)
-        }
-        .sorted { lhs, rhs in
-            if lhs.online != rhs.online { return lhs.online && !rhs.online }
-            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
-        }
-    }
 }
 
-struct MachineCard: View {
+struct MachineRow: View {
     let machine: RemoteMachine
+    let onConnect: () -> Void
+    let onDetails: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: osIcon)
-                .font(.title2)
-                .foregroundStyle(machine.online ? Color.accentColor : .secondary)
-                .frame(width: 36)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(machine.displayName).font(.headline)
-                    Spacer()
+        VStack(alignment: .leading, spacing: 8) {
+            Button(action: onConnect) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: osIcon)
+                        .font(.title3)
+                        .foregroundStyle(machine.online ? Color.accentColor : .secondary)
+                        .frame(width: 28)
+                    Text(machine.displayName)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(machine.online ? "Online" : "Offline")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(machine.online ? .green : .secondary)
                 }
-                Text(machine.groupPath).font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    if !machine.os.isEmpty { Text(machine.os) }
-                    if !machine.consoleUser.isEmpty { Text(machine.consoleUser) }
-                    if machine.sessionCount > 0 { Text("In session") }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!machine.online)
+
+            HStack(spacing: 8) {
+                Text(metaLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if machine.online {
+                    Button("Connect", action: onConnect)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
                 }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                Button(action: onDetails) {
+                    Image(systemName: "info.circle")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Details for \(machine.displayName)")
             }
         }
         .padding(.vertical, 4)
-        .contentShape(Rectangle())
+        .swipeActions {
+            if machine.online {
+                Button("Connect", action: onConnect)
+                    .tint(.accentColor)
+            }
+        }
+    }
+
+    private var metaLine: String {
+        var parts: [String] = []
+        if !machine.os.isEmpty { parts.append(machine.os) }
+        if !machine.consoleUser.isEmpty { parts.append(machine.consoleUser) }
+        if machine.sessionCount > 0 { parts.append("In session") }
+        return parts.isEmpty ? machine.hostname : parts.joined(separator: " · ")
     }
 
     private var osIcon: String {
         let os = machine.os.lowercased()
-        if os.contains("win") { return "pc"}
+        if os.contains("win") { return "pc" }
         if os.contains("mac") || os.contains("os x") { return "laptopcomputer" }
         if os.contains("linux") { return "terminal" }
         return "desktopcomputer"

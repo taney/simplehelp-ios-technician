@@ -22,6 +22,9 @@ final class AppModel {
     var localSessions: [LocalRemoteSession] = []
     var consoleTick = 0
     private var backgroundedAt: Date?
+    private var pendingUsername = ""
+    private var pendingPassword = ""
+    private var silentReloginInFlight = false
 
     init() {
         let auth = AuthClient(serverURL: SettingsStore().normalizedServerURL, session: urlSession, keychain: keychain)
@@ -44,6 +47,10 @@ final class AppModel {
                 await enterConsole()
                 return
             }
+            if status.code == SHAuthStatus.loggedOut {
+                await silentReloginIfPossible(reason: "prepareLogin")
+                if isAuthenticated { return }
+            }
             if status.code == SHAuthStatus.mfaPending {
                 let challenge = try await authClient.startMFA()
                 authStep = .mfa(challenge)
@@ -62,6 +69,8 @@ final class AppModel {
         authError = nil
         defer { isAuthenticating = false }
         rebuildClients()
+        pendingUsername = username
+        pendingPassword = password
         do {
             let result = try await authClient.login(username: username, password: password)
             DiagnosticsLog.shared.log("auth", "Login success=\(result.success)")
@@ -78,7 +87,11 @@ final class AppModel {
         defer { isAuthenticating = false }
         do {
             let result = try await authClient.submitMFA(code: code)
-            try await handleLoginResult(result, username: keychain.readCredentials()?.username ?? "", password: keychain.readCredentials()?.password ?? "")
+            try await handleLoginResult(
+                result,
+                username: pendingUsername.isEmpty ? (keychain.readCredentials()?.username ?? "") : pendingUsername,
+                password: pendingPassword.isEmpty ? (keychain.readCredentials()?.password ?? "") : pendingPassword
+            )
         } catch {
             authError = error.localizedDescription
             DiagnosticsLog.shared.error("auth", describe(error))
@@ -91,11 +104,13 @@ final class AppModel {
         defer { isAuthenticating = false }
         do {
             let result = try await authClient.resetPassword(password)
-            if var stored = keychain.readCredentials() {
-                stored.password = password
-                keychain.saveCredentials(stored)
-            }
-            try await handleLoginResult(result, username: keychain.readCredentials()?.username ?? "", password: password)
+            pendingPassword = password
+            persistCredentialsIfNeeded(username: pendingUsername.isEmpty ? (keychain.readCredentials()?.username ?? "") : pendingUsername, password: password)
+            try await handleLoginResult(
+                result,
+                username: pendingUsername.isEmpty ? (keychain.readCredentials()?.username ?? "") : pendingUsername,
+                password: password
+            )
         } catch {
             authError = error.localizedDescription
             DiagnosticsLog.shared.error("auth", describe(error))
@@ -208,8 +223,11 @@ final class AppModel {
             if status.code == SHAuthStatus.loggedOut {
                 DiagnosticsLog.shared.log("auth", "Session expired while backgrounded")
                 console.disconnect()
-                isAuthenticated = false
                 sessionLaunch = nil
+                let restored = await silentReloginIfPossible(reason: "foreground")
+                if !restored {
+                    isAuthenticated = false
+                }
                 consoleTick += 1
                 return
             }
@@ -245,10 +263,37 @@ final class AppModel {
             authStep = .mfa(challenge)
             return
         }
-        if !username.isEmpty {
-            keychain.saveCredentials(StoredCredentials(serverURL: settings.serverURL, username: username, password: password))
-        }
+        persistCredentialsIfNeeded(username: username, password: password)
+        pendingUsername = ""
+        pendingPassword = ""
         await enterConsole()
+    }
+
+    @discardableResult
+    func persistCredentialsIfNeeded(username: String, password: String) -> Bool {
+        guard !username.isEmpty else { return false }
+        let savedPassword = settings.rememberPassword ? password : ""
+        let ok = keychain.saveCredentials(
+            StoredCredentials(serverURL: settings.serverURL, username: username, password: savedPassword)
+        )
+        DiagnosticsLog.shared.log("keychain", "Saved login credentials rememberPassword=\(settings.rememberPassword) ok=\(ok)")
+        return ok
+    }
+
+    @discardableResult
+    private func silentReloginIfPossible(reason: String) async -> Bool {
+        guard settings.rememberPassword, !silentReloginInFlight else { return false }
+        guard let stored = keychain.readCredentials(), !stored.username.isEmpty, !stored.password.isEmpty else {
+            return false
+        }
+        silentReloginInFlight = true
+        defer { silentReloginInFlight = false }
+        DiagnosticsLog.shared.log("auth", "Silent re-login (\(reason)) for \(stored.username)")
+        if !stored.serverURL.isEmpty {
+            settings.serverURL = stored.serverURL
+        }
+        await login(username: stored.username, password: stored.password)
+        return isAuthenticated
     }
 
     private func enterConsole() async {

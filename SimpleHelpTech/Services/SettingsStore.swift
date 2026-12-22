@@ -22,6 +22,14 @@ final class SettingsStore {
         didSet { UserDefaults.standard.set(diagnosticsEnabled, forKey: "settings.diagnosticsEnabled") }
     }
 
+    var rememberPassword: Bool {
+        didSet { UserDefaults.standard.set(rememberPassword, forKey: "settings.rememberPassword") }
+    }
+
+    var rememberMachinePassword: Bool {
+        didSet { UserDefaults.standard.set(rememberMachinePassword, forKey: "settings.rememberMachinePassword") }
+    }
+
     var normalizedServerURL: URL {
         Self.normalize(serverURL) ?? URL(string: Self.defaultServerURL)!
     }
@@ -45,6 +53,8 @@ final class SettingsStore {
         let timeoutRaw = defaults.object(forKey: "settings.biometricLockTimeout") as? Int ?? BiometricLockTimeout.fiveMinutes.rawValue
         biometricLockTimeout = BiometricLockTimeout(rawValue: timeoutRaw) ?? .fiveMinutes
         diagnosticsEnabled = defaults.object(forKey: "settings.diagnosticsEnabled") as? Bool ?? true
+        rememberPassword = defaults.object(forKey: "settings.rememberPassword") as? Bool ?? true
+        rememberMachinePassword = defaults.object(forKey: "settings.rememberMachinePassword") as? Bool ?? true
     }
 
     static func normalize(_ raw: String) -> URL? {

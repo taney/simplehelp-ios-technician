@@ -15,6 +15,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private let settings: SettingsStore
     private let auth: AuthClient
     private let urlSession: URLSession
+    private let keychain: KeychainStore
     private let transportFactory: (URLRequest) -> WebSocketTransporting
     private var socket: WebTechSocket?
     private var userEnded = false
@@ -33,6 +34,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     @Published var framebufferImage: UIImage?
     @Published var needsMachinePassword = false
     @Published var machinePasswordError = false
+    @Published var rememberedMachinePassword = ""
+    private var autoSubmittedMachinePassword = false
     @Published var showTerminal = false
     @Published var splitTerminal = false
     @Published var inputMode: SessionInputMode = .trackpad
@@ -56,14 +59,17 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         settings: SettingsStore,
         auth: AuthClient,
         urlSession: URLSession,
+        keychain: KeychainStore = KeychainStore(),
         transportFactory: @escaping (URLRequest) -> WebSocketTransporting = { URLSessionWebSocketTransport(request: $0) }
     ) {
         self.launch = launch
         self.settings = settings
         self.auth = auth
         self.urlSession = urlSession
+        self.keychain = keychain
         self.transportFactory = transportFactory
         self.machineTitle = launch.title
+        self.rememberedMachinePassword = keychain.readMachinePassword(machineID: launch.targetID) ?? ""
     }
 
     func connect() {
@@ -98,8 +104,16 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         pending.removeAll()
     }
 
-    func submitMachinePassword(_ password: String) {
+    func submitMachinePassword(_ password: String, remember: Bool) {
         needsMachinePassword = false
+        if remember, settings.rememberMachinePassword, !password.isEmpty {
+            keychain.saveMachinePassword(password, machineID: launch.targetID)
+            rememberedMachinePassword = password
+            note("Saved machine password for \(launch.targetID)")
+        } else if !remember {
+            keychain.deleteMachinePassword(machineID: launch.targetID)
+            rememberedMachinePassword = ""
+        }
         Task { try? await sendSession(subplane: 0, payload: ["password": password]) }
     }
 
@@ -329,7 +343,23 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             Task { try? await sendSession(subplane: 0, payload: ["password": ""]) }
         case SHMsg.socketFirstMachinePassword, SHMsg.socketBadPassword:
             machinePasswordError = type == SHMsg.socketBadPassword
+            if type == SHMsg.socketBadPassword {
+                keychain.deleteMachinePassword(machineID: launch.targetID)
+                rememberedMachinePassword = ""
+                autoSubmittedMachinePassword = false
+            }
+            if type == SHMsg.socketFirstMachinePassword,
+               settings.rememberMachinePassword,
+               !autoSubmittedMachinePassword,
+               let saved = keychain.readMachinePassword(machineID: launch.targetID),
+               !saved.isEmpty {
+                autoSubmittedMachinePassword = true
+                note("Submitting remembered machine password")
+                Task { try? await sendSession(subplane: 0, payload: ["password": saved]) }
+                return
+            }
             needsMachinePassword = true
+            rememberedMachinePassword = keychain.readMachinePassword(machineID: launch.targetID) ?? ""
             status = "Machine password required"
             note(status)
         case SHMsg.socketPasswordOK:
