@@ -6,7 +6,7 @@ struct RootView: View {
     var body: some View {
         Group {
             if model.isBootstrapping {
-                SplashView(serverURL: model.settings.serverURL)
+                SplashView()
             } else if model.isLocked {
                 LockView()
             } else if model.isAuthenticated {
@@ -37,7 +37,7 @@ struct LockView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            HeartPressedLogoCard(serverURL: model.settings.serverURL, maxWidth: 280)
+            HeartPressedLogoCard(size: 148)
             SimpleHelpPoweredByMark()
             Text("Unlock with \(model.biometrics.biometryName())")
                 .foregroundStyle(.secondary)

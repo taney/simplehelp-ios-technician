@@ -1,51 +1,16 @@
 import SwiftUI
-import UIKit
-
-enum BrandingAssets {
-    static func splashURL(for serverURL: String) -> URL? {
-        guard let base = SettingsStore.normalize(serverURL) else { return nil }
-        return base.appending(path: "branding/applet_splash@2x.png")
-    }
-}
 
 struct HeartPressedLogoCard: View {
-    var serverURL: String
-    var maxWidth: CGFloat = 320
-    @State private var remoteImage: UIImage?
+    var size: CGFloat = 168
 
     var body: some View {
-        logo
+        Image("HeartPressedSquareLogo")
             .resizable()
             .scaledToFit()
-            .frame(maxWidth: maxWidth)
-            .padding(.horizontal, 22)
-            .padding(.vertical, 16)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
-            .task(id: serverURL) {
-                await loadRemoteLogo()
-            }
-            .accessibilityLabel("Heartpressed IT")
-    }
-
-    private var logo: Image {
-        if let remoteImage {
-            return Image(uiImage: remoteImage)
-        }
-        return Image("HeartPressedSplashLogo")
-    }
-
-    private func loadRemoteLogo() async {
-        remoteImage = nil
-        guard let url = BrandingAssets.splashURL(for: serverURL) else { return }
-        do {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let image = UIImage(data: data) else { return }
-            remoteImage = image
-        } catch {
-            DiagnosticsLog.shared.log("branding", "Remote splash unavailable: \(error.localizedDescription)")
-        }
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+            .accessibilityLabel("Heart Pressed IT")
     }
 }
 
@@ -65,11 +30,9 @@ struct SimpleHelpPoweredByMark: View {
 }
 
 struct BrandHeaderView: View {
-    var serverURL: String
-
     var body: some View {
         VStack(spacing: 12) {
-            HeartPressedLogoCard(serverURL: serverURL)
+            HeartPressedLogoCard()
             SimpleHelpPoweredByMark()
         }
         .frame(maxWidth: .infinity)
@@ -79,12 +42,10 @@ struct BrandHeaderView: View {
 }
 
 struct SplashView: View {
-    var serverURL: String
-
     var body: some View {
         VStack(spacing: 20) {
             Spacer()
-            HeartPressedLogoCard(serverURL: serverURL, maxWidth: 340)
+            HeartPressedLogoCard(size: 196)
             SimpleHelpPoweredByMark()
             ProgressView()
                 .padding(.top, 8)

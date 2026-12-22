@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import SimpleHelpTech
 
@@ -881,14 +882,9 @@ final class SessionInputProtocolTests: XCTestCase {
 }
 
 final class BrandingAssetTests: XCTestCase {
-    func testSplashURLUsesServerBrandingPath() {
-        XCTAssertEqual(
-            BrandingAssets.splashURL(for: "https://hpconnect.me")?.absoluteString,
-            "https://hpconnect.me/branding/applet_splash@2x.png"
-        )
-        XCTAssertEqual(
-            BrandingAssets.splashURL(for: "hpconnect.me/")?.absoluteString,
-            "https://hpconnect.me/branding/applet_splash@2x.png"
-        )
+    func testHeartPressedSquareLogoIsBundled() {
+        let image = UIImage(named: "HeartPressedSquareLogo")
+        XCTAssertNotNil(image)
+        XCTAssertEqual(image?.size.width, image?.size.height)
     }
 }

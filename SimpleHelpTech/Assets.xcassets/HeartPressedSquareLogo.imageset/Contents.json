@@ -1,9 +1,9 @@
 {
   "images" : [
     {
-      "filename" : "HeartPressedSplashLogo.png",
+      "filename" : "HeartPressedSquareLogo.png",
       "idiom" : "universal",
-      "scale" : "2x"
+      "scale" : "3x"
     }
   ],
   "info" : { "author" : "xcode", "version" : 1 }
