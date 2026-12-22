@@ -7,6 +7,38 @@ struct StoredCredentials: Equatable {
     var password: String
 }
 
+struct StoredCookie: Codable, Equatable {
+    var name: String
+    var value: String
+    var domain: String
+    var path: String
+    var secure: Bool
+    var expires: Date?
+
+    init(cookie: HTTPCookie) {
+        name = cookie.name
+        value = cookie.value
+        domain = cookie.domain
+        path = cookie.path
+        secure = cookie.isSecure
+        expires = cookie.expiresDate
+    }
+
+    func makeCookie() -> HTTPCookie? {
+        var properties: [HTTPCookiePropertyKey: Any] = [
+            .name: name,
+            .value: value,
+            .domain: domain,
+            .path: path.isEmpty ? "/" : path,
+            .secure: secure
+        ]
+        if let expires {
+            properties[.expires] = expires
+        }
+        return HTTPCookie(properties: properties)
+    }
+}
+
 struct KeychainStore: Sendable {
     let service: String
 
@@ -40,11 +72,35 @@ struct KeychainStore: Sendable {
     }
 
     func saveDeviceKey(_ key: String, host: String) {
-        save(account: "deviceKey.\(host)", value: key)
+        save(account: "deviceKey.\(normalizedHost(host))", value: key)
     }
 
     func readDeviceKey(host: String) -> String? {
-        read(account: "deviceKey.\(host)")
+        read(account: "deviceKey.\(normalizedHost(host))")
+    }
+
+    @discardableResult
+    func saveCookies(_ cookies: [StoredCookie], host: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(cookies),
+              let json = String(data: data, encoding: .utf8) else { return false }
+        return save(account: "cookies.\(normalizedHost(host))", value: json)
+    }
+
+    func readCookies(host: String) -> [StoredCookie] {
+        guard let json = read(account: "cookies.\(normalizedHost(host))"),
+              let data = json.data(using: .utf8),
+              let cookies = try? JSONDecoder().decode([StoredCookie].self, from: data) else {
+            return []
+        }
+        return cookies
+    }
+
+    func deleteCookies(host: String) {
+        delete(account: "cookies.\(normalizedHost(host))")
+    }
+
+    private func normalizedHost(_ host: String) -> String {
+        host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
     func saveSessionToken(_ token: String) {

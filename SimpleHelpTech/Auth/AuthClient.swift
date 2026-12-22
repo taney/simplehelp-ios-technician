@@ -20,8 +20,15 @@ final class AuthClient {
         return request
     }
 
+    func restorePersistedCookies() {
+        CookieSession.restoreCookies(for: serverURL, keychain: keychain)
+        Task { await logCookieState(prefix: "Restored") }
+    }
+
     func status() async throws -> AuthStatus {
+        restorePersistedCookies()
         let json = try await get("/auth/v1/account/status")
+        persistSession(from: nil)
         return AuthStatus(code: json["code"].int ?? 0)
     }
 
@@ -34,6 +41,7 @@ final class AuthClient {
     }
 
     func login(username: String, password: String) async throws -> LoginResult {
+        restorePersistedCookies()
         let json = try await post("/auth/v1/account/login", body: AuthPayloads.login(username: username, password: password))
         let result = parseLogin(json)
         persistSession(from: result.sessionToken)
@@ -44,6 +52,7 @@ final class AuthClient {
     func startMFA() async throws -> MFAChallenge {
         await log("Calling startMFA")
         let json = try await post("/auth/v1/account/mfa", body: AuthPayloads.mfaStart())
+        persistSession(from: json["sessionToken"].string)
         let challenge = parseMFA(json)
         await log("MFA challenge type=\(challenge.type)")
         return challenge
@@ -73,8 +82,10 @@ final class AuthClient {
 
     func logout() async {
         _ = try? await post("/auth/v1/account/logout", body: AuthPayloads.logout())
-        CookieSession.clear(for: serverURL)
+        CookieSession.clearSessionCookie(for: serverURL)
         keychain.deleteSessionToken()
+        CookieSession.persistAllCookies(for: serverURL, keychain: keychain)
+        await logCookieState(prefix: "Logout kept trusted-device cookies")
     }
 
     func currentSessionToken() -> String? {
@@ -92,14 +103,11 @@ final class AuthClient {
     }
 
     private func persistSession(from token: String?) {
-        if let cookie = CookieSession.currentToken(for: serverURL), !cookie.isEmpty {
-            keychain.saveSessionToken(cookie)
-            return
-        }
-        if let token, !token.isEmpty {
+        if let token, !token.isEmpty, CookieSession.currentToken(for: serverURL) == nil {
             CookieSession.persistToken(token, for: serverURL)
-            keychain.saveSessionToken(token)
         }
+        CookieSession.persistAllCookies(for: serverURL, keychain: keychain)
+        Task { await logCookieState(prefix: "Saved") }
     }
 
     private func parseLogin(_ json: JSONValue) -> LoginResult {
@@ -168,7 +176,11 @@ final class AuthClient {
 
     private func perform(_ request: URLRequest, method: String, path: String, session: URLSession) async throws -> JSONValue {
         let (data, response) = try await session.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? -1
+        if let http {
+            CookieSession.persistResponseCookies(from: http, for: serverURL, keychain: keychain)
+        }
         await log("\(method) \(path) -> \(status)")
         if status == 401 {
             throw AuthError.rejected
@@ -193,6 +205,13 @@ final class AuthClient {
         await log(
             "emailMFA=\(result.emailMFARequired) appMFA=\(result.appMFARequired) setupMFA=\(result.mfaSetupSecret != nil) pwdReset=\(result.passwordResetRequired) hasToken=\(result.sessionToken != nil || currentSessionToken() != nil)"
         )
+    }
+
+    private func logCookieState(prefix: String) async {
+        let names = CookieSession.cookieNames(for: serverURL)
+        let host = serverURL.host ?? ""
+        let hasDeviceKey = keychain.readDeviceKey(host: host) != nil
+        await log("\(prefix) cookies=[\(names.joined(separator: ","))] totpDeviceTokenSaved=\(hasDeviceKey)")
     }
 
     private func log(_ message: String) async {

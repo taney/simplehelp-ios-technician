@@ -41,15 +41,17 @@ final class AppModel {
 
     func bootstrap() async {
         defer { isBootstrapping = false }
+        authClient.restorePersistedCookies()
         await prepareLogin()
     }
 
     func prepareLogin() async {
         rebuildClients()
+        authClient.restorePersistedCookies()
         do {
             let status = try await authClient.status()
             DiagnosticsLog.shared.log("auth", "Status code \(status.code)")
-            if status.code == SHAuthStatus.loggedIn, authClient.currentSessionToken() != nil {
+            if status.code == SHAuthStatus.loggedIn {
                 await enterConsole()
                 return
             }

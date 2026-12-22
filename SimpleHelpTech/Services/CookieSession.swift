@@ -33,13 +33,25 @@ enum CookieSession {
     }
 
     static func currentToken(for url: URL) -> String? {
-        let cookies = HTTPCookieStorage.shared.cookies(for: url) ?? HTTPCookieStorage.shared.cookies ?? []
-        return cookies.first(where: { $0.name == cookieName })?.value
+        cookies(for: url).first(where: { $0.name == cookieName })?.value
+    }
+
+    static func cookies(for url: URL) -> [HTTPCookie] {
+        HTTPCookieStorage.shared.cookies(for: url) ?? []
+    }
+
+    static func cookieNames(for url: URL) -> [String] {
+        cookies(for: url).map(\.name).sorted()
+    }
+
+    static func cookieHeader(for url: URL) -> String? {
+        let pairs = cookies(for: url).map { "\($0.name)=\($0.value)" }
+        return pairs.isEmpty ? nil : pairs.joined(separator: "; ")
     }
 
     static func persistToken(_ token: String, for url: URL) {
         guard let host = url.host else { return }
-        var properties: [HTTPCookiePropertyKey: Any] = [
+        let properties: [HTTPCookiePropertyKey: Any] = [
             .name: cookieName,
             .value: token,
             .domain: host,
@@ -49,13 +61,48 @@ enum CookieSession {
         if let cookie = HTTPCookie(properties: properties) {
             HTTPCookieStorage.shared.setCookie(cookie)
         }
-        properties[.originURL] = url
+    }
+
+    static func persistResponseCookies(from response: HTTPURLResponse, for url: URL, keychain: KeychainStore) {
+        let headerFields = response.allHeaderFields.reduce(into: [String: String]()) { result, item in
+            if let key = item.key as? String, let value = item.value as? String {
+                result[key] = value
+            }
+        }
+        let parsed = HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: url)
+        for cookie in parsed {
+            HTTPCookieStorage.shared.setCookie(cookie)
+        }
+        persistAllCookies(for: url, keychain: keychain)
+    }
+
+    static func persistAllCookies(for url: URL, keychain: KeychainStore) {
+        guard let host = url.host else { return }
+        let stored = cookies(for: url).map(StoredCookie.init(cookie:))
+        keychain.saveCookies(stored, host: host)
+        if let token = currentToken(for: url), !token.isEmpty {
+            keychain.saveSessionToken(token)
+        }
+    }
+
+    static func restoreCookies(for url: URL, keychain: KeychainStore) {
+        guard let host = url.host else { return }
+        let stored = keychain.readCookies(host: host)
+        for cookie in stored.compactMap({ $0.makeCookie() }) {
+            HTTPCookieStorage.shared.setCookie(cookie)
+        }
+        if currentToken(for: url) == nil, let token = keychain.readSessionToken(), !token.isEmpty {
+            persistToken(token, for: url)
+        }
+    }
+
+    static func clearSessionCookie(for url: URL) {
+        for cookie in cookies(for: url) where cookie.name == cookieName {
+            HTTPCookieStorage.shared.deleteCookie(cookie)
+        }
     }
 
     static func clear(for url: URL) {
-        let cookies = HTTPCookieStorage.shared.cookies(for: url) ?? []
-        for cookie in cookies where cookie.name == cookieName {
-            HTTPCookieStorage.shared.deleteCookie(cookie)
-        }
+        clearSessionCookie(for: url)
     }
 }

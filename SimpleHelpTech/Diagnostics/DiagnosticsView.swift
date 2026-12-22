@@ -31,7 +31,11 @@ struct DiagnosticsView: View {
                 }
             }
             .navigationTitle("Protocol Diagnostics")
+            .scrollContentBackground(.hidden)
+            .background(Color(red: 0.09, green: 0.11, blue: 0.15))
+            .foregroundStyle(.white)
         }
+        .preferredColorScheme(.dark)
     }
 
     private func labeled(_ title: String, _ value: String) -> some View {

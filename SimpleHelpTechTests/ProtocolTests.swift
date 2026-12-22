@@ -579,13 +579,15 @@ final class WebSocketRequestBuilderTests: XCTestCase {
     func testCookieHeaderWhenTokenPresent() {
         let server = URL(string: "https://hpconnect.me")!
         let websocket = URL(string: "wss://hpconnect.me/")!
+        CookieSession.persistToken("session-token-value", for: server)
         let request = WebSocketRequestBuilder.makeRequest(
             websocketURL: websocket,
             serverURL: server,
             sessionToken: "session-token-value"
         )
         XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), "https://hpconnect.me")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Cookie"), "shelp-tc-sessionid=session-token-value")
+        XCTAssertTrue(request.value(forHTTPHeaderField: "Cookie")?.contains("shelp-tc-sessionid=session-token-value") == true)
+        CookieSession.clearSessionCookie(for: server)
     }
 }
 
@@ -601,6 +603,7 @@ final class KeychainStoreTests: XCTestCase {
         store.deleteCredentials()
         store.deleteMachinePassword(machineID: "SG_TEST")
         store.deleteSessionToken()
+        store.deleteCookies(host: "hpconnect.me")
         super.tearDown()
     }
 
@@ -627,6 +630,33 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertEqual(store.readMachinePassword(machineID: "SG_TEST"), "machine-secret-2")
         store.deleteMachinePassword(machineID: "SG_TEST")
         XCTAssertNil(store.readMachinePassword(machineID: "SG_TEST"))
+    }
+
+    func testCookieAndTOTPDeviceTokenPersistence() {
+        store.saveDeviceKey("device-secret", host: "HPConnect.me")
+        XCTAssertEqual(store.readDeviceKey(host: "hpconnect.me"), "device-secret")
+
+        let cookies = [
+            StoredCookie(cookie: HTTPCookie(properties: [
+                .name: "shelp-tc-sessionid",
+                .value: "session-1",
+                .domain: "hpconnect.me",
+                .path: "/"
+            ])!),
+            StoredCookie(cookie: HTTPCookie(properties: [
+                .name: "shelp-trusted-device",
+                .value: "trusted-1",
+                .domain: "hpconnect.me",
+                .path: "/"
+            ])!)
+        ]
+        XCTAssertTrue(store.saveCookies(cookies, host: "hpconnect.me"))
+        let loaded = store.readCookies(host: "HPConnect.me")
+        XCTAssertEqual(Set(loaded.map(\.name)), ["shelp-tc-sessionid", "shelp-trusted-device"])
+
+        store.deleteCredentials()
+        XCTAssertEqual(store.readDeviceKey(host: "hpconnect.me"), "device-secret")
+        XCTAssertEqual(store.readCookies(host: "hpconnect.me").count, 2)
     }
 }
 
@@ -897,6 +927,57 @@ final class SessionInputProtocolTests: XCTestCase {
     private func encodedSession(subplane: Int, payload: [String: Any]) throws -> JSONValue {
         let wrapped = PlaneMultiplexer.wrapSession(subplane: subplane, payload: payload)
         return try JSONValue.parse(JSONDict.encode(wrapped))
+    }
+}
+
+@MainActor
+final class ANSITerminalFormattingTests: XCTestCase {
+    func testCarriageReturnAndCursorMovesDoNotWrapMidWord() {
+        let terminal = ANSITerminal(rows: 10, cols: 30)
+        terminal.feed("Directory of C:\\Users")
+        XCTAssertTrue(terminal.lineText(0).hasPrefix("Directory of C:\\Users"))
+
+        terminal.feed("\r\nfree Game")
+        XCTAssertTrue(terminal.lineText(1).hasPrefix("free Game"))
+
+        terminal.feed("\u{1B}[2;1H4,698 bytes")
+        XCTAssertTrue(terminal.lineText(1).hasPrefix("4,698 bytes"))
+
+        terminal.feed("\u{1B}[2;8H")
+        terminal.feed("XY")
+        XCTAssertEqual(terminal.grid[1][7].character, "X")
+        XCTAssertEqual(terminal.grid[1][8].character, "Y")
+    }
+
+    func testOSCAndPrivateModesAreStripped() {
+        let terminal = ANSITerminal(rows: 10, cols: 30)
+        terminal.feed("\u{1B}]0;Window Title\u{07}Hello")
+        XCTAssertTrue(terminal.lineText(0).hasPrefix("Hello"))
+        terminal.feed("\u{1B}[?25lOK")
+        XCTAssertTrue(terminal.lineText(0).contains("OK"))
+        XCTAssertFalse(terminal.lineText(0).contains("?"))
+        XCTAssertFalse(terminal.lineText(0).contains("25"))
+    }
+
+    func testEraseLineAndDisplayModes() {
+        let terminal = ANSITerminal(rows: 10, cols: 30)
+        terminal.feed("ABCDEF")
+        terminal.feed("\u{1B}[1;3H\u{1B}[0K")
+        XCTAssertEqual(terminal.grid[0][0].character, "A")
+        XCTAssertEqual(terminal.grid[0][1].character, "B")
+        XCTAssertEqual(terminal.grid[0][2].character, " ")
+
+        terminal.feed("\u{1B}[2J")
+        XCTAssertEqual(terminal.grid[0][0].character, " ")
+    }
+
+    func testMeasuredGridUsesMinimums() {
+        let grid = TerminalMetrics.grid(for: CGSize(width: 120, height: 80), fontSize: 13)
+        XCTAssertGreaterThanOrEqual(grid.cols, 30)
+        XCTAssertGreaterThanOrEqual(grid.rows, 10)
+        let glyph = TerminalMetrics.glyphSize(fontSize: 13)
+        XCTAssertGreaterThan(glyph.width, 4)
+        XCTAssertGreaterThan(glyph.height, 8)
     }
 }
 

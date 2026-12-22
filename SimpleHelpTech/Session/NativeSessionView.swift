@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UIKit
 
 struct NativeSessionView: View {
     @Environment(AppModel.self) private var model
@@ -87,8 +88,16 @@ struct SessionHostView: View {
             }
         }
         .statusBarHidden(true)
-        .sheet(isPresented: $showClipboard) { clipboardSheet }
-        .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
+        .sheet(isPresented: $showClipboard) {
+            clipboardSheet
+                .presentationBackground(Color(red: 0.09, green: 0.11, blue: 0.15))
+                .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $showDiagnostics) {
+            DiagnosticsView()
+                .presentationBackground(Color(red: 0.09, green: 0.11, blue: 0.15))
+                .preferredColorScheme(.dark)
+        }
         .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
             if toolbarExpanded, Date().timeIntervalSince(lastInteraction) > 3.5 {
                 withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = false }
@@ -106,13 +115,13 @@ struct SessionHostView: View {
             if wide {
                 HStack(spacing: 0) {
                     canvasStack(chromeExclusion: chromeExclusion)
-                    NativeTerminalView(session: session, terminal: session.terminal)
+                    NativeTerminalView(session: session, terminal: session.terminal, compact: true)
                         .frame(width: size.width * 0.42)
                 }
             } else {
                 VStack(spacing: 0) {
                     canvasStack(chromeExclusion: chromeExclusion)
-                    NativeTerminalView(session: session, terminal: session.terminal)
+                    NativeTerminalView(session: session, terminal: session.terminal, compact: true)
                         .frame(height: size.height * 0.42)
                 }
             }
@@ -274,17 +283,62 @@ struct SessionHostView: View {
     private var clipboardSheet: some View {
         NavigationStack {
             List {
-                Button("Send") { session.sendClipboard(paste: false) }
-                Button("Send & Paste") { session.sendClipboard(paste: true) }
-                Button("Fetch") { session.fetchClipboard() }
+                Section {
+                    clipboardAction("Send", icon: "arrow.up.doc") { session.sendClipboard(paste: false) }
+                    clipboardAction("Send & Paste", icon: "doc.on.clipboard") { session.sendClipboard(paste: true) }
+                    clipboardAction("Fetch", icon: "arrow.down.doc") { session.fetchClipboard() }
+                }
+                Section("Local clipboard") {
+                    Text(localClipboardPreview)
+                        .font(.footnote)
+                        .foregroundStyle(.white)
+                        .textSelection(.enabled)
+                }
                 if !session.clipboardText.isEmpty {
-                    Text(session.clipboardText).font(.footnote)
+                    Section("Remote clipboard") {
+                        Text(session.clipboardText)
+                            .font(.footnote)
+                            .foregroundStyle(.white)
+                            .textSelection(.enabled)
+                    }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Color(red: 0.09, green: 0.11, blue: 0.15))
             .navigationTitle("Clipboard")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showClipboard = false } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { showClipboard = false }
+                        .foregroundStyle(.white)
+                }
+            }
+            .toolbarBackground(Color(red: 0.09, green: 0.11, blue: 0.15), for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
         }
         .presentationDetents([.medium])
+        .presentationBackground(Color(red: 0.09, green: 0.11, blue: 0.15))
+        .preferredColorScheme(.dark)
+    }
+
+    private var localClipboardPreview: String {
+        let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? "Clipboard is empty" : text
+    }
+
+    private func clipboardAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                Text(title)
+                    .foregroundStyle(.white)
+                Spacer()
+            }
+        }
+        .listRowBackground(Color(red: 0.14, green: 0.17, blue: 0.22))
     }
 
     private var connectingOverlay: some View {
