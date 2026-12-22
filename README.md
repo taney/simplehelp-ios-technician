@@ -1,2 +1,194 @@
-# simplehelp-ios-technician
-Native SwiftUI SimpleHelp Technician iOS app for hpconnect.me
+# SimpleHelp Technician for iOS
+
+Native SwiftUI technician client for SimpleHelp 6.5, defaulting to [https://hpconnect.me](https://hpconnect.me). Version 2 talks to the WebTech WebSocket protocol directly. Login, the machine console, remote desktop, terminal, clipboard, vault, and toolbox all run without `WKWebView`.
+
+The app is built for iPhone Duo. CI compiles with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded displays use native full-bleed, edge-to-edge layout instead of the iPhone compatibility window or letterboxing.
+
+Protocol notes live in [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md).
+
+Current marketing version: **2.0.14**.
+
+## Requirements
+
+- Xcode 27.1 for device builds that need native iPhone Duo full-screen (`iphoneos27.1`)
+- iOS 17.0 or later
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+- A SimpleHelp technician account (username, password, and email or TOTP MFA if required)
+- Optional: a SimpleHelp Integration API token from Administration, used for Toolbox and Custom Machine Properties
+
+No third-party Swift packages are used.
+
+## Features
+
+### Sign-in and trusted device
+
+- Username/password login against `/auth/v1/account/*`, email or TOTP MFA, forced password reset, and logout.
+- Session cookies, including the trusted-device cookie, are stored in the iOS Keychain and restored before `/auth/v1/account/status`.
+- The `SHPC.totpTokenSet` remembered-device key is stored in the Keychain so a trusted iPhone is not asked for TOTP on every launch.
+- Optional Face ID / Touch ID lock, remembered technician password, and silent re-login when the session cookie expires.
+
+### Console
+
+- Live Remote Access machine list with nested `/` groups such as `CWDL - CWDL CPAs / Servers`, collapsible folders, search, and online/total badges.
+- Tapping an online machine opens a native session immediately.
+- Support queue connect, active session list, and Toolbox tab.
+- Returning from the background reconnects the console socket without a POSIX abort banner.
+
+### Remote session
+
+- Native remote desktop from `SHWB` and JSON PNG tiles, with multi-monitor switching.
+- Trackpad and direct-touch input, retina pointer, pinch-to-zoom, and two-finger pan while zoomed. Fit and 1:1 reset the canvas.
+- Two-step Ctrl+Alt+Del elevation handshake.
+- Native VT100 / ConPTY terminal with measured monospace grid, independent CR/LF handling, and `TERMINAL_WIN_SIZE` updates.
+- Resizable side-by-side Split Screen: desktop on the left, terminal on the right, draggable divider.
+- In-session **Menu** stays at the top-left, including when the toolbar is collapsed. It can browse machines, switch sessions, run Toolbox items, and return to the console.
+- **Clipboard** is on the primary session toolbar.
+
+### Clipboard & Vault
+
+- Send, Send & Paste, Fetch, and **Enter as Typed**.
+- Enter as Typed sends each Unicode scalar as a `KEY` message, turns line breaks into mapped Enter, and paces keystrokes for Windows login fields.
+- **Machine Properties (Server)** loads Custom Machine Properties from `/api/v1/machines/properties/get` when an Integration API token is saved. Password-like keys are masked until revealed.
+- **Saved for This Machine** stores label/value pairs in the Keychain, keyed by machine ID, with optional password masking, Copy, and Enter as Typed. This works without an API token.
+
+### Toolbox
+
+- Lists tools with `POST /api/v1/tools/list` and `Authorization: Bearer <token>`.
+- Runs a tool on the connected machine over the session `COMMAND_RUN_TOOLBOX_ITEM` path, and from the console tab with headless `/api/v1/tools/run` plus status/output polling.
+- Target picker uses searchable Group and Sub-group sheets. Paths split on `\` or `/`, with `All Sub-groups` and `(root)` filters, machine search, and online-first status. The open picker keeps its scroll position across background machine-list refreshes.
+- If no Integration API token is configured, Toolbox asks you to add one in Settings instead of calling a missing `/tools/list` route.
+
+## Setup
+
+```bash
+brew install xcodegen
+xcodegen generate
+open SimpleHelpTech.xcodeproj
+```
+
+Run the **SimpleHelpTech** scheme on an iPhone, iPhone Duo, or iPad.
+
+1. Enter the server URL. The default is `https://hpconnect.me`.
+2. Sign in with the technician username and password used by WebTech.
+3. Complete email or authenticator MFA if the server asks.
+4. Optional: open **Settings**, paste a SimpleHelp Integration API token, and tap **Save Token**. The token stays in the Keychain and is used for Toolbox and server machine properties.
+
+## Download, sign, and sideload
+
+Every successful push build publishes a GitHub Release tagged `v<version>-b<build>` and attaches the raw IPA files:
+
+- `SimpleHelpTech-v<version>-b<build>-unsigned.ipa`
+- `SimpleHelpTech-v<version>-b<build>-signed.ipa` when signing secrets are configured
+
+Open the release on the iPhone, download the `.ipa` directly, then sign and install it with a sideload tool such as Sideloadly, AltStore, or Apple Configurator. The Actions artifact `SimpleHelpTech-unsigned-ipa` remains as a backup.
+
+The unsigned IPA can also be signed locally:
+
+```bash
+unzip SimpleHelpTech-v2.0.13-b<build>-unsigned.ipa
+codesign --force --sign "Apple Development: Your Name (TEAMID)" \
+  --entitlements entitlements.plist \
+  Payload/SimpleHelpTech.app
+zip -qry SimpleHelpTech-signed.ipa Payload
+```
+
+## Screenshots
+
+These mockups use only fake demo data such as `Acme Corp`, `HQ-DC01`, `Northwind`, and `Demo Lab`.
+
+![Machines list with nested demo groups](docs/screenshots/machines.png)
+
+![Split Screen with a demo Windows login and PowerShell terminal](docs/screenshots/split-screen.png)
+
+![Clipboard and Vault sheet with masked demo secrets](docs/screenshots/clipboard-vault.png)
+
+![Toolbox tab with group filter and sample scripts](docs/screenshots/toolbox.png)
+
+## Tests
+
+```bash
+xcodegen generate
+xcodebuild -project SimpleHelpTech.xcodeproj -scheme SimpleHelpTech -destination 'platform=iOS Simulator,name=iPhone 16' test
+```
+
+Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, session connect, reconnect, Keychain persistence, nested machine groups, mouse/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed framing, vault storage, Toolbox `/api/v1` request construction, and Toolbox group filtering.
+
+## GitHub Actions
+
+Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml)
+
+On the `xcode-27` runner the workflow:
+
+1. Selects Xcode 27.1 and checks for the `iphoneos27.1` SDK.
+2. Generates the Xcode project, runs unit tests, and builds an unsigned Release IPA.
+3. Uploads the IPA as an Actions artifact.
+4. On `push` and `workflow_dispatch`, publishes a GitHub Release with the raw `.ipa` assets and notes that include version, build number, and commit SHA.
+
+Pull request runs still build and upload the artifact, and they do not create a release.
+
+If these repository secrets are present, the workflow also builds and attaches a signed IPA:
+
+- `IOS_P12_BASE64`
+- `IOS_P12_PASSWORD`
+- `IOS_PROVISION_BASE64`
+
+## Changelog
+
+### v2.0.14
+- Toolbox Group, Sub-group, and Machine pickers open searchable sheets so background refreshes no longer reset scroll position.
+- Group paths split on `\` or `/` into a top-level Group and Sub-group, including `(root)` and `All Sub-groups`.
+
+### v2.0.13
+- Toolbox lists and runs tools through `/api/v1/tools/*` with the Integration API Bearer token.
+- Missing-token Toolbox state points to Settings instead of showing `HTTP 404 for /tools/list`.
+- Toolbox target picker gained a nested group filter, machine search, and online status.
+- Push builds publish a GitHub Release with the raw IPA attached.
+
+### v2.0.12
+- In-session Menu stays at the top-left, including when the toolbar is collapsed.
+- Clipboard is on the primary session toolbar.
+
+### v2.0.11
+- Enter as Typed for clipboard text, arbitrary values, and vault entries.
+- Optional Integration API token for Custom Machine Properties.
+- Per-machine Keychain vault with masked secrets.
+
+### v2.0.10
+- Draggable side-by-side Split Screen divider.
+- Pinch-zoom and pan on the remote desktop, including in Split Screen.
+- In-session Menu for machines, active sessions, and Toolbox.
+
+### v2.0.9
+- Trusted-device cookies and TOTP device key persist in the Keychain.
+- Terminal grid is measured from the real viewport, with ConPTY CR/LF handling.
+- Split terminal keys stay on one line. Clipboard sheet uses a high-contrast dark background.
+
+### v2.0.8
+- Session toolbar stays tappable above the trackpad overlay, with an auto-hiding handle.
+- Trackpad cursor is a retina pointer with the hotspot at the arrow tip.
+
+### v2.0.7
+- Two-step Ctrl+Alt+Del handshake, canvas touch overlay, and Terminal/Split start after `SOCKET_PASSWORDOK`.
+- Nested `/` machine groups.
+- Official SimpleHelp app icon and Heart Pressed IT logo on launch, splash, and login.
+
+### v2.0.6
+- CI builds with Xcode 27.1 / `iphoneos27.1` for native iPhone Duo full-screen.
+
+### v2.0.5
+- Trackpad and direct-touch mouse input, Windows `VK_WINDOWS`, immediate terminal start, Keyboard button, and Ctrl+Alt+Del envelope.
+
+### v2.0.4
+- Keychain password remember, silent re-login, optional machine passwords, and collapsible machine groups.
+
+### v2.0.3
+- Tapping an online machine opens a session. Background return reconnects the console socket.
+
+### v2.0.2
+- WebSocket handshake and visible version/build numbers.
+
+### v2.0.1
+- `Keep-Alive: timeout=0` login retry and version labels.
+
+### v2.0.0
+- Native SwiftUI rewrite of the technician client.

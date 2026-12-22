@@ -1,0 +1,23 @@
+# Xcode / XcodeGen
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+build/
+*.ipa
+*.dSYM
+*.dSYM.zip
+Payload/
+
+# Swift
+.build/
+.swiftpm/
+
+# macOS
+.DS_Store
+
+# Secrets
+*.p12
+*.mobileprovision
+*.cer
+.env

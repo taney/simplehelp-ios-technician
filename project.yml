@@ -1,0 +1,75 @@
+name: SimpleHelpTech
+options:
+  bundleIdPrefix: me.hpconnect
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "15.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+targets:
+  SimpleHelpTech:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: SimpleHelpTech
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.hpconnect.SimpleHelpTech
+        PRODUCT_NAME: SimpleHelpTech
+        MARKETING_VERSION: "2.0.14"
+        CURRENT_PROJECT_VERSION: "2"
+        INFOPLIST_FILE: SimpleHelpTech/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+        ENABLE_TESTABILITY: YES
+    scheme:
+      testTargets:
+        - SimpleHelpTechTests
+      gatherCoverageData: false
+  SimpleHelpTechTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: SimpleHelpTechTests
+    dependencies:
+      - target: SimpleHelpTech
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.hpconnect.SimpleHelpTechTests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SimpleHelpTech.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SimpleHelpTech"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  SimpleHelpTech:
+    build:
+      targets:
+        SimpleHelpTech: all
+        SimpleHelpTechTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - SimpleHelpTechTests
+    archive:
+      config: Release

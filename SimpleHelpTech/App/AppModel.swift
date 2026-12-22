@@ -1,0 +1,393 @@
+import Foundation
+import Observation
+import SwiftUI
+
+@MainActor
+@Observable
+final class AppModel {
+    let settings = SettingsStore()
+    let keychain = KeychainStore()
+    let biometrics = BiometricLock()
+    let urlSession = CookieSession.makeURLSession()
+
+    var authClient: AuthClient
+    var console: ConsoleClient
+    var toolbox: ToolboxStore
+    var integrationAPI: IntegrationAPIClient
+    var liveSessions: [String: SessionClient] = [:]
+    var isAuthenticated = false
+    var isLocked = false
+    var isAuthenticating = false
+    var isBootstrapping = true
+    var authStep: AuthStep = .credentials
+    var authError: String?
+    var loginOptions: [LoginOption] = []
+    var sessionLaunch: SessionLaunch?
+    var localSessions: [LocalRemoteSession] = []
+    var consoleTick = 0
+    private var backgroundedAt: Date?
+    private var pendingUsername = ""
+    private var pendingPassword = ""
+    private var silentReloginInFlight = false
+
+    init() {
+        let auth = AuthClient(serverURL: SettingsStore().normalizedServerURL, session: urlSession, keychain: keychain)
+        self.authClient = auth
+        self.console = ConsoleClient(settings: settings, auth: auth, urlSession: urlSession)
+        self.toolbox = ToolboxStore(settings: settings, auth: auth, urlSession: urlSession)
+        self.integrationAPI = IntegrationAPIClient(settings: settings, urlSession: urlSession)
+        self.console.onChange = { [weak self] in
+            self?.consoleTick += 1
+        }
+        self.toolbox.onChange = { [weak self] in
+            self?.consoleTick += 1
+        }
+        if settings.biometricLockEnabled, keychain.readCredentials() != nil {
+            isLocked = true
+        }
+    }
+
+    func bootstrap() async {
+        defer { isBootstrapping = false }
+        authClient.restorePersistedCookies()
+        await prepareLogin()
+    }
+
+    func prepareLogin() async {
+        rebuildClients()
+        authClient.restorePersistedCookies()
+        do {
+            let status = try await authClient.status()
+            DiagnosticsLog.shared.log("auth", "Status code \(status.code)")
+            if status.code == SHAuthStatus.loggedIn {
+                await enterConsole()
+                return
+            }
+            if status.code == SHAuthStatus.loggedOut {
+                await silentReloginIfPossible(reason: "prepareLogin")
+                if isAuthenticated { return }
+            }
+            if status.code == SHAuthStatus.mfaPending {
+                let challenge = try await authClient.startMFA()
+                authStep = .mfa(challenge)
+            }
+            if status.code == SHAuthStatus.passwordResetRequired {
+                authStep = .passwordReset(minimumLength: 1)
+            }
+            loginOptions = (try? await authClient.loginOptions()) ?? []
+        } catch {
+            DiagnosticsLog.shared.error("auth", describe(error))
+        }
+    }
+
+    func login(username: String, password: String) async {
+        isAuthenticating = true
+        authError = nil
+        defer { isAuthenticating = false }
+        rebuildClients()
+        pendingUsername = username
+        pendingPassword = password
+        do {
+            let result = try await authClient.login(username: username, password: password)
+            DiagnosticsLog.shared.log("auth", "Login success=\(result.success)")
+            try await handleLoginResult(result, username: username, password: password)
+        } catch {
+            authError = error.localizedDescription
+            DiagnosticsLog.shared.error("auth", describe(error))
+        }
+    }
+
+    func submitMFA(code: String) async {
+        isAuthenticating = true
+        authError = nil
+        defer { isAuthenticating = false }
+        do {
+            let result = try await authClient.submitMFA(code: code)
+            try await handleLoginResult(
+                result,
+                username: pendingUsername.isEmpty ? (keychain.readCredentials()?.username ?? "") : pendingUsername,
+                password: pendingPassword.isEmpty ? (keychain.readCredentials()?.password ?? "") : pendingPassword
+            )
+        } catch {
+            authError = error.localizedDescription
+            DiagnosticsLog.shared.error("auth", describe(error))
+        }
+    }
+
+    func resetPassword(_ password: String) async {
+        isAuthenticating = true
+        authError = nil
+        defer { isAuthenticating = false }
+        do {
+            let result = try await authClient.resetPassword(password)
+            pendingPassword = password
+            persistCredentialsIfNeeded(username: pendingUsername.isEmpty ? (keychain.readCredentials()?.username ?? "") : pendingUsername, password: password)
+            try await handleLoginResult(
+                result,
+                username: pendingUsername.isEmpty ? (keychain.readCredentials()?.username ?? "") : pendingUsername,
+                password: password
+            )
+        } catch {
+            authError = error.localizedDescription
+            DiagnosticsLog.shared.error("auth", describe(error))
+        }
+    }
+
+    func quickSignIn() async {
+        guard let stored = keychain.readCredentials() else { return }
+        let ok = await biometrics.authenticate(reason: "Sign in to SimpleHelp Technician")
+        guard ok else { return }
+        settings.serverURL = stored.serverURL
+        isLocked = false
+        await login(username: stored.username, password: stored.password)
+    }
+
+    func unlock() async {
+        let ok = await biometrics.authenticate(reason: "Unlock SimpleHelp Technician")
+        if ok {
+            isLocked = false
+            if !isAuthenticated {
+                await quickSignIn()
+            } else {
+                await resumeConsoleIfNeeded(reason: "biometric unlock")
+            }
+        }
+    }
+
+    func logout() async {
+        liveSessions.values.forEach { $0.disconnect() }
+        liveSessions.removeAll()
+        console.disconnect()
+        await authClient.logout()
+        isAuthenticated = false
+        authStep = .credentials
+        sessionLaunch = nil
+        localSessions = []
+    }
+
+    func connect(to machine: RemoteMachine) {
+        if machine.online {
+            openSession(targetID: machine.machineID, title: machine.displayName, osHint: machine.os)
+        } else {
+            DiagnosticsLog.shared.log("session", "Machine \(machine.displayName) is offline; showing details only")
+        }
+    }
+
+    func sessionClient(for launch: SessionLaunch) -> SessionClient {
+        if let existing = liveSessions[launch.targetID] {
+            return existing
+        }
+        let session = SessionClient(
+            launch: launch,
+            settings: settings,
+            auth: authClient,
+            urlSession: urlSession,
+            keychain: keychain
+        )
+        liveSessions[launch.targetID] = session
+        session.connect()
+        return session
+    }
+
+    func openSession(targetID: String, title: String, osHint: String = "") {
+        let launch = SessionLaunch(targetID: targetID, title: title, osHint: osHint)
+        DiagnosticsLog.shared.log("session", "Opening session UI for \(title) id=\(targetID)")
+        sessionLaunch = launch
+        if let index = localSessions.firstIndex(where: { $0.targetID == targetID }) {
+            localSessions[index].status = "Connecting"
+            localSessions[index].startedAt = launch.startedAt
+            localSessions[index].id = launch.id
+        } else {
+            localSessions.insert(
+                LocalRemoteSession(id: launch.id, targetID: targetID, title: title, startedAt: launch.startedAt, status: "Connecting"),
+                at: 0
+            )
+        }
+        consoleTick += 1
+    }
+
+    func closeSessionUI() {
+        sessionLaunch = nil
+    }
+
+    func endLocalSession(_ session: LocalRemoteSession) {
+        liveSessions[session.targetID]?.disconnect()
+        liveSessions.removeValue(forKey: session.targetID)
+        localSessions.removeAll { $0.id == session.id || $0.targetID == session.targetID }
+        if sessionLaunch?.targetID == session.targetID {
+            sessionLaunch = nil
+        }
+        consoleTick += 1
+    }
+
+    func reloadToolbox() async {
+        let username = console.user?.username ?? keychain.readCredentials()?.username ?? ""
+        await toolbox.reload(
+            username: username,
+            uniqueID: console.user?.uniqueID,
+            token: keychain.readIntegrationAPIToken() ?? ""
+        )
+    }
+
+    var hasIntegrationAPIToken: Bool {
+        !(keychain.readIntegrationAPIToken() ?? "").isEmpty
+    }
+
+    func fetchServerMachineProperties(machineID: String) async throws -> [MachineProperty] {
+        try await integrationAPI.fetchMachineProperties(
+            machineID: machineID,
+            token: keychain.readIntegrationAPIToken() ?? ""
+        )
+    }
+
+    func runToolboxItem(_ item: ToolboxItem, machineID: String) async {
+        let username = console.user?.username ?? keychain.readCredentials()?.username ?? ""
+        await toolbox.run(
+            item: item,
+            machineID: machineID,
+            username: username,
+            uniqueID: console.user?.uniqueID,
+            session: liveSessions[machineID],
+            token: keychain.readIntegrationAPIToken() ?? ""
+        )
+    }
+
+    func handleScenePhase(_ phase: ScenePhase) {
+        switch phase {
+        case .inactive:
+            if isAuthenticated {
+                console.noteLifecyclePause()
+            }
+        case .background:
+            backgroundedAt = Date()
+            if isAuthenticated {
+                console.suspendForBackground()
+                consoleTick += 1
+            }
+            if settings.biometricLockEnabled, settings.biometricLockTimeout == .immediately {
+                isLocked = true
+            }
+        case .active:
+            applyBiometricLockIfNeeded()
+            if isAuthenticated, !isLocked {
+                Task { await resumeConsoleIfNeeded(reason: "scene active") }
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    func resumeConsoleIfNeeded(reason: String) async {
+        guard isAuthenticated, !isLocked else { return }
+        DiagnosticsLog.shared.log("console", "Resume requested (\(reason)) ready=\(console.isReady)")
+        if console.isReady {
+            console.clearLifecyclePause()
+            consoleTick += 1
+            return
+        }
+        do {
+            let status = try await authClient.status()
+            DiagnosticsLog.shared.log("auth", "Foreground status code \(status.code)")
+            if status.code == SHAuthStatus.loggedOut {
+                DiagnosticsLog.shared.log("auth", "Session expired while backgrounded")
+                console.disconnect()
+                sessionLaunch = nil
+                let restored = await silentReloginIfPossible(reason: "foreground")
+                if !restored {
+                    isAuthenticated = false
+                }
+                consoleTick += 1
+                return
+            }
+        } catch {
+            DiagnosticsLog.shared.error("auth", "Foreground status check failed: \(describe(error))")
+        }
+        console.resumeAfterForeground()
+        consoleTick += 1
+    }
+
+    private func applyBiometricLockIfNeeded() {
+        guard settings.biometricLockEnabled else { return }
+        guard let backgroundedAt else { return }
+        let elapsed = Date().timeIntervalSince(backgroundedAt)
+        if elapsed >= TimeInterval(settings.biometricLockTimeout.rawValue) {
+            isLocked = true
+        }
+        self.backgroundedAt = nil
+    }
+
+    private func handleLoginResult(_ result: LoginResult, username: String, password: String) async throws {
+        if !result.success && authClient.currentSessionToken() == nil && authStep == .credentials {
+            throw AuthError.rejected
+        }
+        if result.passwordResetRequired {
+            authStep = .passwordReset(minimumLength: result.minimumPasswordLength)
+            return
+        }
+        if result.mfaSetupSecret != nil || result.emailMFARequired || result.appMFARequired {
+            DiagnosticsLog.shared.log("auth", "Calling startMFA")
+            let challenge = try await authClient.startMFA()
+            DiagnosticsLog.shared.log("auth", "MFA challenge type=\(challenge.type)")
+            authStep = .mfa(challenge)
+            return
+        }
+        persistCredentialsIfNeeded(username: username, password: password)
+        pendingUsername = ""
+        pendingPassword = ""
+        await enterConsole()
+    }
+
+    @discardableResult
+    func persistCredentialsIfNeeded(username: String, password: String) -> Bool {
+        guard !username.isEmpty else { return false }
+        let savedPassword = settings.rememberPassword ? password : ""
+        let ok = keychain.saveCredentials(
+            StoredCredentials(serverURL: settings.serverURL, username: username, password: savedPassword)
+        )
+        DiagnosticsLog.shared.log("keychain", "Saved login credentials rememberPassword=\(settings.rememberPassword) ok=\(ok)")
+        return ok
+    }
+
+    @discardableResult
+    private func silentReloginIfPossible(reason: String) async -> Bool {
+        guard settings.rememberPassword, !silentReloginInFlight else { return false }
+        guard let stored = keychain.readCredentials(), !stored.username.isEmpty, !stored.password.isEmpty else {
+            return false
+        }
+        silentReloginInFlight = true
+        defer { silentReloginInFlight = false }
+        DiagnosticsLog.shared.log("auth", "Silent re-login (\(reason)) for \(stored.username)")
+        if !stored.serverURL.isEmpty {
+            settings.serverURL = stored.serverURL
+        }
+        await login(username: stored.username, password: stored.password)
+        return isAuthenticated
+    }
+
+    private func enterConsole() async {
+        rebuildClients()
+        isAuthenticated = true
+        authStep = .credentials
+        DiagnosticsLog.shared.log("auth", "Entering console -> opening WebSocket")
+        console.connect()
+    }
+
+    private func describe(_ error: Error) -> String {
+        let nsError = error as NSError
+        return "\(error.localizedDescription) [\(nsError.domain) \(nsError.code)]"
+    }
+
+    private func rebuildClients() {
+        authClient = AuthClient(serverURL: settings.normalizedServerURL, session: urlSession, keychain: keychain)
+        console.disconnect()
+        console = ConsoleClient(settings: settings, auth: authClient, urlSession: urlSession)
+        console.onChange = { [weak self] in
+            self?.consoleTick += 1
+        }
+        toolbox = ToolboxStore(settings: settings, auth: authClient, urlSession: urlSession)
+        toolbox.onChange = { [weak self] in
+            self?.consoleTick += 1
+        }
+        integrationAPI = IntegrationAPIClient(settings: settings, urlSession: urlSession)
+    }
+}
