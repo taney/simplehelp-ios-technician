@@ -60,7 +60,6 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         let socket = WebTechSocket(
             url: settings.websocketURL,
             serverURL: settings.normalizedServerURL,
-            session: urlSession,
             host: settings.host
         )
         socket.delegate = self

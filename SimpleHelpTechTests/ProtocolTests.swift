@@ -131,6 +131,107 @@ final class AuthHandshakePayloadTests: XCTestCase {
     }
 }
 
+final class MockWebSocketTransport: WebSocketTransporting {
+    var onOpen: ((String?) -> Void)?
+    var onClose: ((Int, String) -> Void)?
+    var onComplete: ((Error?) -> Void)?
+    var sent: [String] = []
+    private var incoming: [WebSocketIncoming] = []
+    private var waiters: [CheckedContinuation<WebSocketIncoming, Error>] = []
+
+    func resume() {
+        onOpen?(nil)
+    }
+
+    func send(text: String) async throws {
+        sent.append(text)
+    }
+
+    func receive() async throws -> WebSocketIncoming {
+        if !incoming.isEmpty {
+            return incoming.removeFirst()
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func enqueue(_ message: WebSocketIncoming) {
+        if waiters.isEmpty {
+            incoming.append(message)
+        } else {
+            waiters.removeFirst().resume(returning: message)
+        }
+    }
+
+    func cancel() {
+        waiters.forEach { $0.resume(throwing: AuthError.transport("cancelled")) }
+        waiters.removeAll()
+    }
+}
+
+final class WebSocketHandshakeTests: XCTestCase {
+    func testOpenSendsCredentialsThenMetadataThenMachineList() async throws {
+        let mock = MockWebSocketTransport()
+        let socket = WebTechSocket(
+            url: URL(string: "wss://hpconnect.me/")!,
+            serverURL: URL(string: "https://hpconnect.me")!,
+            host: "hpconnect.me",
+            transportFactory: { _ in mock }
+        )
+        let ready = expectation(description: "metadata")
+        let delegate = HandshakeTestDelegate(ready: ready)
+        socket.delegate = delegate
+        socket.connect(sessionToken: "session-token-value", tokenSource: "cookie")
+
+        try await waitUntil(timeout: 1) { mock.sent.count == 1 }
+        let credentials = try JSONValue.parse(mock.sent[0])
+        XCTAssertEqual(credentials["credentials"]["sessionToken64"].string, "session-token-value")
+        XCTAssertEqual(credentials["credentials"]["username"], .null)
+
+        mock.enqueue(.text(#"{"code":1}"#))
+        mock.enqueue(.text(#"{"transientTechUser":{"uniqueID":1,"displayName":"Taney","username":"taney","emailAddress":"","permissions":{"canRemoteAccess":true,"canRemoteSupport":true}}}"#))
+        await fulfillment(of: [ready], timeout: 1)
+        XCTAssertEqual(delegate.username, "taney")
+
+        let machineList = PlaneMultiplexer.wrapTransaction(conv: 0, request: ["type": SHMsg.getMachineList])
+        try await socket.sendJSON(machineList)
+        XCTAssertEqual(mock.sent.count, 2)
+        let listRequest = try JSONValue.parse(mock.sent[1])
+        XCTAssertEqual(listRequest["plane"].int, 0)
+        XCTAssertEqual(listRequest["payload"]["payload"]["type"].int, SHMsg.getMachineList)
+        socket.close()
+    }
+
+    private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTFail("Condition not met before timeout")
+    }
+}
+
+private final class HandshakeTestDelegate: WebTechSocketDelegate {
+    let ready: XCTestExpectation
+    var username: String?
+
+    init(ready: XCTestExpectation) {
+        self.ready = ready
+    }
+
+    func socketDidBecomeReady(_ socket: WebTechSocket, user: JSONValue) {
+        username = user["username"].string
+        ready.fulfill()
+    }
+
+    func socket(_ socket: WebTechSocket, didReceiveJSON value: JSONValue) {}
+    func socket(_ socket: WebTechSocket, didReceiveBinary data: Data) {}
+    func socket(_ socket: WebTechSocket, didChangeState state: WebTechSocketState, detail: String) {}
+    func socketDidRequirePasswordReset(_ socket: WebTechSocket) {}
+}
+
 final class AuthClientRequestTests: XCTestCase {
     func testAuthRequestSetsConnectionClose() {
         let url = URL(string: "https://hpconnect.me/auth/v1/account/login")!

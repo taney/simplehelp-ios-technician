@@ -23,12 +23,17 @@ final class ConsoleClient: WebTechSocketDelegate {
         self.urlSession = urlSession
     }
 
+    func retry() {
+        connectionDetail = "Retrying console connection"
+        notify()
+        connect()
+    }
+
     func connect() {
         disconnect()
         let socket = WebTechSocket(
             url: settings.websocketURL,
             serverURL: settings.normalizedServerURL,
-            session: urlSession,
             host: settings.host
         )
         socket.delegate = self
@@ -59,6 +64,7 @@ final class ConsoleClient: WebTechSocketDelegate {
         do {
             let payload = try await transact(["type": SHMsg.getMachineList])
             machines = (payload["machines"].array ?? []).compactMap(RemoteMachine.parse)
+            connectionDetail = "Loaded \(machines.count) machines"
             notify()
         } catch {
             DiagnosticsLog.shared.error("console", error.localizedDescription)
@@ -117,7 +123,7 @@ final class ConsoleClient: WebTechSocketDelegate {
         Task { @MainActor in
             self.user = TechUser.parse(user)
             self.isReady = true
-            self.connectionDetail = "Console ready"
+            self.connectionDetail = "Loading machines"
             self.notify()
             await self.refreshAll()
         }

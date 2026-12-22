@@ -11,6 +11,14 @@ enum CookieSession {
         URLSession(configuration: makeConfiguration(ephemeral: true))
     }
 
+    static func makeWebSocketSession(delegate: URLSessionDelegate) -> URLSession {
+        let config = makeConfiguration(ephemeral: false)
+        config.httpMaximumConnectionsPerHost = 4
+        config.waitsForConnectivity = false
+        config.timeoutIntervalForRequest = 30
+        return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+    }
+
     private static func makeConfiguration(ephemeral: Bool) -> URLSessionConfiguration {
         let config = ephemeral ? URLSessionConfiguration.ephemeral : URLSessionConfiguration.default
         config.httpCookieStorage = HTTPCookieStorage.shared

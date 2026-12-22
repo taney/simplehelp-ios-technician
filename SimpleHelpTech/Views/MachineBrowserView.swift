@@ -10,6 +10,24 @@ struct MachineBrowserView: View {
     var body: some View {
         let _ = model.consoleTick
         List(selection: $selectedMachine) {
+            Section {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(statusTitle)
+                            .font(.subheadline.weight(.semibold))
+                        Text(model.console.connectionDetail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !model.console.isReady {
+                        Button("Retry") {
+                            model.console.retry()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            }
             ForEach(filtered) { machine in
                 NavigationLink(value: machine) {
                     MachineCard(machine: machine)
@@ -47,6 +65,20 @@ struct MachineBrowserView: View {
                 ContentUnavailableView("No machines", systemImage: "desktopcomputer", description: Text(model.console.connectionDetail))
             }
         }
+    }
+
+    private var statusTitle: String {
+        if model.console.isReady { return "Console connected" }
+        if model.console.connectionDetail.localizedCaseInsensitiveContains("fail")
+            || model.console.connectionDetail.localizedCaseInsensitiveContains("closed")
+            || model.console.connectionDetail.localizedCaseInsensitiveContains("error") {
+            return "Connection error"
+        }
+        if model.console.connectionDetail.localizedCaseInsensitiveContains("auth")
+            || model.console.connectionDetail.localizedCaseInsensitiveContains("credential") {
+            return "Authenticating"
+        }
+        return "Connecting"
     }
 
     private var groups: [String] {
