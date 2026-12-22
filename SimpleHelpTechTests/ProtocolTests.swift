@@ -1,0 +1,132 @@
+import XCTest
+@testable import SimpleHelpTech
+
+final class SHWBDecoderTests: XCTestCase {
+    func testSingleTileRoundTrip() throws {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A])
+        let encoded = SHWBDecoder.encodeSingle(x: 128, y: 64, png: png)
+        let frame = try SHWBDecoder.decode(encoded)
+        XCTAssertEqual(frame.outerPlane, 2)
+        XCTAssertEqual(frame.innerPlane, 1)
+        XCTAssertEqual(frame.tiles.count, 1)
+        XCTAssertEqual(frame.tiles[0].x, 128)
+        XCTAssertEqual(frame.tiles[0].y, 64)
+        XCTAssertEqual(frame.tiles[0].pngData, png)
+        XCTAssertEqual(frame.tiles[0].type, 196631)
+    }
+
+    func testBatchTilesRoundTrip() throws {
+        let first = Data([1, 2, 3])
+        let second = Data([4, 5])
+        let encoded = SHWBDecoder.encodeBatch(tiles: [
+            (196631, 0, 0, first),
+            (196631, 128, 0, second)
+        ])
+        let frame = try SHWBDecoder.decode(encoded)
+        XCTAssertEqual(frame.tiles.count, 2)
+        XCTAssertEqual(frame.tiles[1].x, 128)
+        XCTAssertEqual(frame.tiles[1].pngData, second)
+    }
+
+    func testBatchRejectsTrailingBytes() {
+        var encoded = SHWBDecoder.encodeBatch(tiles: [(196631, 0, 0, Data([9]))])
+        encoded.append(0x00)
+        XCTAssertThrowsError(try SHWBDecoder.decode(encoded)) { error in
+            XCTAssertEqual(error as? SHWBDecoderError, .trailingBytes)
+        }
+    }
+
+    func testRejectsBadMagic() {
+        var encoded = SHWBDecoder.encodeSingle(x: 0, y: 0, png: Data([1]))
+        encoded[0] = 0x00
+        XCTAssertThrowsError(try SHWBDecoder.decode(encoded)) { error in
+            XCTAssertEqual(error as? SHWBDecoderError, .badMagic)
+        }
+    }
+}
+
+final class PlaneMultiplexerTests: XCTestCase {
+    func testTransactionWrapAndParse() throws {
+        let wrapped = PlaneMultiplexer.wrapTransaction(conv: 7, request: ["type": 13000])
+        let data = try JSONDict.encode(wrapped)
+        let json = try JSONValue.parse(data)
+        let envelope = PlaneMultiplexer.parseEnvelope(json)
+        XCTAssertEqual(envelope?.plane, 0)
+        XCTAssertEqual(envelope?.payload["type"].int, SHMsg.mtWrap)
+        XCTAssertEqual(envelope?.payload["conv"].int, 7)
+        XCTAssertEqual(envelope?.payload["payload"]["type"].int, 13000)
+
+        let response = try JSONValue.parse(#"{"plane":0,"payload":{"conv":7,"payload":{"machines":[]}}}"#)
+        let parsed = PlaneMultiplexer.parsePlane0Response(response["payload"])
+        XCTAssertEqual(parsed?.conv, 7)
+        XCTAssertEqual(parsed?.payload["machines"].array?.count, 0)
+    }
+
+    func testSessionNesting() throws {
+        let wrapped = PlaneMultiplexer.wrapSession(subplane: 1, payload: ["type": 196624, "continuousSend": true])
+        let json = JSONValue(wrapped)
+        XCTAssertEqual(json["plane"].int, 2)
+        XCTAssertEqual(json["payload"]["plane"].int, 1)
+        XCTAssertEqual(json["payload"]["payload"]["type"].int, 196624)
+    }
+
+    func testNotificationEnvelope() throws {
+        let json = try JSONValue.parse(#"{"plane":1,"payload":{"type":10001000}}"#)
+        let envelope = PlaneMultiplexer.parseEnvelope(json)
+        XCTAssertEqual(envelope?.plane, 1)
+        XCTAssertEqual(envelope?.payload["type"].int, SHPC.notifyListChanged)
+    }
+}
+
+final class JavaKeyMapperTests: XCTestCase {
+    func testSpecialKeys() {
+        XCTAssertEqual(JavaKeyMapper.vk(forSpecial: "Escape"), 27)
+        XCTAssertEqual(JavaKeyMapper.vk(forSpecial: "Tab"), 9)
+        XCTAssertEqual(JavaKeyMapper.vk(forSpecial: "ArrowLeft"), 37)
+        XCTAssertEqual(JavaKeyMapper.vk(forSpecial: "F1"), 112)
+        XCTAssertEqual(JavaKeyMapper.vk(forSpecial: "F12"), 123)
+        XCTAssertEqual(JavaKeyMapper.vk(forSpecial: "F13"), 61440)
+        XCTAssertEqual(JavaKeyMapper.vk(forCharacter: "a"), 65)
+        XCTAssertEqual(JavaKeyMapper.vk(forCharacter: "7"), 55)
+    }
+
+    func testMappedAndUnicodeMessages() {
+        let mapped = JavaKeyMapper.mappedKeyMessage(javaKeycode: 27, pressed: true, modifier: 2, andRelease: true)
+        XCTAssertEqual(mapped["preferMappedMode"] as? Bool, false)
+        XCTAssertEqual(mapped["javaKeycode"] as? Int, 27)
+        XCTAssertEqual(mapped["characterTyped"] as? Int, 65535)
+        XCTAssertEqual(mapped["modifier"] as? Int, 2)
+
+        let unicode = JavaKeyMapper.unicodeKeyMessage(codePoint: 0x1F600, pressed: true, andRelease: true)
+        XCTAssertEqual(unicode["preferMappedMode"] as? Bool, true)
+        XCTAssertEqual(unicode["javaKeycode"] as? Int, 0)
+        XCTAssertEqual(unicode["characterTyped"] as? Int, 0x1F600)
+    }
+}
+
+final class AuthHandshakePayloadTests: XCTestCase {
+    func testLoginAndMFAPayloads() throws {
+        let login = AuthPayloads.login(username: "tech", password: "secret")
+        XCTAssertEqual(login["username"] as? String, "tech")
+        XCTAssertEqual(login["password"] as? String, "secret")
+        XCTAssertTrue(AuthPayloads.mfaStart().isEmpty)
+        XCTAssertEqual(AuthPayloads.mfaSubmit(code: "123456")["code"] as? String, "123456")
+        XCTAssertEqual(AuthPayloads.resetPassword("abcd1234")["newPassword"] as? String, "abcd1234")
+    }
+
+    func testHandshakeEncodesNullCredentials() throws {
+        let payload = PlaneMultiplexer.handshakePayload(sessionToken: "abc123")
+        let data = try JSONDict.encode(payload)
+        let json = try JSONValue.parse(data)
+        XCTAssertEqual(json["credentials"]["username"], .null)
+        XCTAssertEqual(json["credentials"]["password"], .null)
+        XCTAssertEqual(json["credentials"]["sessionToken64"].string, "abc123")
+    }
+
+    func testRememberedDeviceReply() throws {
+        let payload = PlaneMultiplexer.rememberedDeviceReply(key: nil)
+        let json = JSONValue(payload)
+        XCTAssertEqual(json["key"], .null)
+        XCTAssertEqual(json["os"].string, "iOS (WebTech)")
+    }
+}

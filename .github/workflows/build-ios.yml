@@ -5,13 +5,18 @@ name: Build iOS IPA
     branches:
       - main
       - "cursor/**"
+    tags:
+      - "v*"
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,6 +32,22 @@ jobs:
 
       - name: Generate Xcode project
         run: xcodegen generate
+
+      - name: Run unit tests
+        run: |
+          set -euo pipefail
+          SIM_ID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')"
+          if [ -z "${SIM_ID}" ]; then
+            echo "No available iPhone simulator"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          xcodebuild \
+            -project SimpleHelpTech.xcodeproj \
+            -scheme SimpleHelpTech \
+            -destination "id=${SIM_ID}" \
+            -derivedDataPath DerivedDataTests \
+            test
 
       - name: Build unsigned Release app
         run: |
@@ -121,11 +142,6 @@ jobs:
             exit 1
           fi
 
-          echo "Using identity: ${IDENTITY}"
-          echo "Using profile: ${PROFILE_NAME} (${PROFILE_UUID})"
-          echo "Using team: ${TEAM_ID}"
-          echo "Profile bundle id: ${BUNDLE_ID}"
-
           xcodebuild \
             -project SimpleHelpTech.xcodeproj \
             -scheme SimpleHelpTech \
@@ -159,3 +175,30 @@ jobs:
           name: SimpleHelpTech-signed-ipa
           path: SimpleHelpTech-signed.ipa
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - name: Download unsigned IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: SimpleHelpTech-unsigned-ipa
+
+      - name: Download signed IPA if present
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: SimpleHelpTech-signed-ipa
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            SimpleHelpTech-unsigned.ipa
+            SimpleHelpTech-signed.ipa
+          fail_on_unmatched_files: false
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

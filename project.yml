@@ -28,8 +28,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.hpconnect.SimpleHelpTech
         PRODUCT_NAME: SimpleHelpTech
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "2"
         INFOPLIST_FILE: SimpleHelpTech/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -38,15 +38,36 @@ targets:
         SUPPORTS_MACCATALYST: NO
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
+        ENABLE_TESTABILITY: YES
     scheme:
-      testTargets: []
+      testTargets:
+        - SimpleHelpTechTests
       gatherCoverageData: false
+  SimpleHelpTechTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: SimpleHelpTechTests
+    dependencies:
+      - target: SimpleHelpTech
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.hpconnect.SimpleHelpTechTests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SimpleHelpTech.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SimpleHelpTech"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
   SimpleHelpTech:
     build:
       targets:
         SimpleHelpTech: all
+        SimpleHelpTechTests: [test]
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - SimpleHelpTechTests
     archive:
       config: Release

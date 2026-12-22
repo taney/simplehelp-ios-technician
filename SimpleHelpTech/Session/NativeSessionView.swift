@@ -1,0 +1,243 @@
+import Combine
+import SwiftUI
+
+struct NativeSessionView: View {
+    @Environment(AppModel.self) private var model
+    let launch: SessionLaunch
+    @StateObject private var sessionHolder = SessionHolder()
+
+    var body: some View {
+        Group {
+            if let session = sessionHolder.session {
+                SessionHostView(session: session)
+            } else {
+                ProgressView("Starting session…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black)
+            }
+        }
+        .onAppear {
+            let session = SessionClient(
+                launch: launch,
+                settings: model.settings,
+                auth: model.authClient,
+                urlSession: model.urlSession
+            )
+            sessionHolder.session = session
+            session.connect()
+        }
+        .onDisappear {
+            sessionHolder.session?.disconnect()
+        }
+    }
+}
+
+struct SessionHostView: View {
+    @ObservedObject var session: SessionClient
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @State private var fitToken = 0
+    @State private var oneToOneToken = 0
+    @State private var hudDimmed = false
+    @State private var showClipboard = false
+    @State private var showDiagnostics = false
+    @State private var showKeyboard = false
+    @State private var modifiers = StickyModifiers()
+    @State private var machinePassword = ""
+    @State private var lastInteraction = Date()
+
+    var body: some View {
+        GeometryReader { proxy in
+            let wide = proxy.size.width >= 900 || horizontalSizeClass == .regular
+            ZStack(alignment: .topTrailing) {
+                Color.black.ignoresSafeArea()
+                if session.splitTerminal && wide {
+                    HStack(spacing: 0) {
+                        canvasStack
+                        NativeTerminalView(session: session, terminal: session.terminal)
+                            .frame(width: proxy.size.width * 0.42)
+                    }
+                } else if session.showTerminal {
+                    NativeTerminalView(session: session, terminal: session.terminal)
+                } else {
+                    canvasStack
+                }
+
+                floatingPill(wide: wide)
+                    .padding(.top, 10)
+                    .padding(.trailing, 10)
+                    .opacity(hudDimmed ? 0.28 : 1)
+                    .onTapGesture { bumpHUD() }
+
+                if session.needsMachinePassword {
+                    passwordSheet
+                }
+            }
+        }
+        .statusBarHidden(true)
+        .sheet(isPresented: $showClipboard) { clipboardSheet }
+        .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
+        .onReceive(Timer.publish(every: 2.5, on: .main, in: .common).autoconnect()) { _ in
+            if Date().timeIntervalSince(lastInteraction) > 3.5 {
+                withAnimation { hudDimmed = true }
+            }
+        }
+        .onChange(of: session.isTerminated) { _, terminated in
+            if terminated { dismiss() }
+        }
+    }
+
+    private var canvasStack: some View {
+        ZStack(alignment: .bottom) {
+            RemoteCanvasView(session: session, fitToken: fitToken, oneToOneToken: oneToOneToken)
+                .ignoresSafeArea()
+            KeyboardCaptureView(session: session, modifiers: $modifiers, terminalMode: false)
+                .frame(width: 1, height: 1)
+                .opacity(0.02)
+            if showKeyboard {
+                accessoryBar
+            }
+        }
+        .simultaneousGesture(TapGesture().onEnded { bumpHUD() })
+    }
+
+    private func floatingPill(wide: Bool) -> some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            HStack(spacing: 8) {
+                pillButton(session.inputMode == .trackpad ? "Trackpad" : "Touch", session.inputMode == .trackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") {
+                    session.inputMode = session.inputMode == .trackpad ? .direct : .trackpad
+                }
+                pillButton("Keys", "keyboard") { showKeyboard.toggle() }
+                pillButton("Fit", "arrow.up.left.and.arrow.down.right") { fitToken += 1 }
+                pillButton("1:1", "1.magnifyingglass") { oneToOneToken += 1 }
+                Menu {
+                    Button("Clipboard") { showClipboard = true }
+                    Button("Ctrl+Alt+Del") { session.sendCAD() }
+                    Button(session.showTerminal ? "Show Desktop" : "Terminal") { session.showTerminal.toggle() }
+                    if wide {
+                        Button(session.splitTerminal ? "Exit Split" : "Split Desktop + Terminal") {
+                            session.splitTerminal.toggle()
+                            session.showTerminal = session.splitTerminal
+                        }
+                    }
+                    if session.displays.count > 1 {
+                        ForEach(session.displays) { display in
+                            Button(display.title) { session.selectDisplay(display.index) }
+                        }
+                    }
+                    Button("Diagnostics") { showDiagnostics = true }
+                    Button("Disconnect", role: .destructive) {
+                        session.endSession()
+                        dismiss()
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle.fill")
+                        .font(.title3)
+                        .padding(8)
+                }
+            }
+            .padding(8)
+            .background(.ultraThinMaterial, in: Capsule())
+
+            Text(session.machineTitle.isEmpty ? session.status : session.machineTitle)
+                .font(.caption2)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+        }
+    }
+
+    private var accessoryBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                key("Esc") { session.sendMappedKey(JavaKeyMapper.escape, pressed: true, modifier: modifiers.mask, andRelease: true) }
+                key("Tab") { session.sendMappedKey(JavaKeyMapper.tab, pressed: true, modifier: modifiers.mask, andRelease: true) }
+                toggle("Ctrl", modifiers.ctrl) { modifiers.ctrl.toggle() }
+                toggle("Alt", modifiers.alt) { modifiers.alt.toggle() }
+                toggle("Cmd/Win", modifiers.meta) { modifiers.meta.toggle() }
+                key("←") { session.sendMappedKey(JavaKeyMapper.left, pressed: true, modifier: modifiers.mask, andRelease: true) }
+                key("↑") { session.sendMappedKey(JavaKeyMapper.up, pressed: true, modifier: modifiers.mask, andRelease: true) }
+                key("↓") { session.sendMappedKey(JavaKeyMapper.down, pressed: true, modifier: modifiers.mask, andRelease: true) }
+                key("→") { session.sendMappedKey(JavaKeyMapper.right, pressed: true, modifier: modifiers.mask, andRelease: true) }
+                key("CAD") { session.sendCAD() }
+                ForEach(1...12, id: \.self) { index in
+                    key("F\(index)") { session.sendMappedKey(111 + index, pressed: true, modifier: modifiers.mask, andRelease: true) }
+                }
+            }
+            .padding(10)
+        }
+        .background(.ultraThinMaterial)
+    }
+
+    private var clipboardSheet: some View {
+        NavigationStack {
+            List {
+                Button("Send") { session.sendClipboard(paste: false) }
+                Button("Send & Paste") { session.sendClipboard(paste: true) }
+                Button("Fetch") { session.fetchClipboard() }
+                if !session.clipboardText.isEmpty {
+                    Text(session.clipboardText).font(.footnote)
+                }
+            }
+            .navigationTitle("Clipboard")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showClipboard = false } } }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private var passwordSheet: some View {
+        VStack(spacing: 12) {
+            Text("Machine Password")
+                .font(.headline)
+            if session.machinePasswordError {
+                Text("The password was rejected. Try again.")
+                    .foregroundStyle(.red)
+                    .font(.caption)
+            }
+            SecureField("Password", text: $machinePassword)
+                .textFieldStyle(.roundedBorder)
+            Button("Continue") {
+                session.submitMachinePassword(machinePassword)
+                machinePassword = ""
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(20)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding()
+    }
+
+    private func pillButton(_ title: String, _ image: String, action: @escaping () -> Void) -> some View {
+        Button(action: {
+            bumpHUD()
+            action()
+        }) {
+            Label(title, systemImage: image)
+                .font(.caption.weight(.semibold))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
+    private func key(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action).buttonStyle(.bordered).controlSize(.small)
+    }
+
+    private func toggle(_ title: String, _ on: Bool, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.borderedProminent)
+            .tint(on ? Color.accentColor : Color.gray.opacity(0.4))
+            .controlSize(.small)
+    }
+
+    private func bumpHUD() {
+        lastInteraction = Date()
+        withAnimation { hudDimmed = false }
+    }
+}
+
+@MainActor
+final class SessionHolder: ObservableObject {
+    @Published var session: SessionClient?
+}

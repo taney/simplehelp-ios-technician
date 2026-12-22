@@ -2,139 +2,130 @@ import Foundation
 import Observation
 import SwiftUI
 
-enum AppSection: String, CaseIterable, Identifiable, Hashable {
-    case machines
-    case queue
-    case toolbox
-    case alerts
-    case history
-    case settings
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .machines: return "Machines"
-        case .queue: return "Queue"
-        case .toolbox: return "Toolbox"
-        case .alerts: return "Alerts"
-        case .history: return "History"
-        case .settings: return "Settings"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .machines: return "desktopcomputer"
-        case .queue: return "person.2.wave.2"
-        case .toolbox: return "wrench.and.screwdriver"
-        case .alerts: return "exclamationmark.triangle"
-        case .history: return "clock.arrow.circlepath"
-        case .settings: return "gearshape"
-        }
-    }
-}
-
-struct SessionLaunch: Identifiable, Hashable {
-    enum Kind: Hashable {
-        case console
-        case remote(targetID: String, terminal: Bool)
-    }
-
-    let id: UUID
-    let kind: Kind
-    let title: String
-
-    init(kind: Kind, title: String) {
-        self.id = UUID()
-        self.kind = kind
-        self.title = title
-    }
-
-    static func console() -> SessionLaunch {
-        SessionLaunch(kind: .console, title: "WebTech Console")
-    }
-
-    static func remote(machine: Machine, terminal: Bool = false) -> SessionLaunch {
-        SessionLaunch(
-            kind: .remote(targetID: machine.machineID, terminal: terminal),
-            title: terminal ? "Terminal · \(machine.displayName)" : machine.displayName
-        )
-    }
-
-    static func support(customerID: String, title: String) -> SessionLaunch {
-        SessionLaunch(kind: .remote(targetID: customerID, terminal: false), title: title)
-    }
-}
-
 @MainActor
 @Observable
 final class AppModel {
     let settings = SettingsStore()
     let keychain = KeychainStore()
     let biometrics = BiometricLock()
+    let urlSession = CookieSession.makeURLSession()
 
-    var apiToken: String = ""
-    var isLocked: Bool = false
-    var connectionMessage: String?
-    var connectionSucceeded: Bool?
-    var isTestingConnection = false
+    var authClient: AuthClient
+    var console: ConsoleClient
+    var isAuthenticated = false
+    var isLocked = false
+    var isAuthenticating = false
+    var authStep: AuthStep = .credentials
+    var authError: String?
+    var loginOptions: [LoginOption] = []
     var sessionLaunch: SessionLaunch?
-
-    var hasAPIToken: Bool {
-        !apiToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var apiClient: SimpleHelpAPIClient {
-        SimpleHelpAPIClient(serverURL: settings.normalizedServerURL, apiToken: apiToken)
-    }
+    var consoleTick = 0
 
     init() {
-        apiToken = keychain.readToken() ?? ""
-        isLocked = settings.biometricLockEnabled
-    }
-
-    func saveToken(_ token: String) {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        apiToken = trimmed
-        if trimmed.isEmpty {
-            keychain.deleteToken()
-        } else {
-            keychain.saveToken(trimmed)
+        let auth = AuthClient(serverURL: SettingsStore().normalizedServerURL, session: urlSession, keychain: keychain)
+        self.authClient = auth
+        self.console = ConsoleClient(settings: settings, auth: auth, urlSession: urlSession)
+        self.console.onChange = { [weak self] in
+            self?.consoleTick += 1
+        }
+        if settings.biometricLockEnabled, keychain.readCredentials() != nil {
+            isLocked = true
         }
     }
 
-    func testConnection() async {
-        isTestingConnection = true
-        connectionMessage = nil
-        connectionSucceeded = nil
-        defer { isTestingConnection = false }
-
-        guard hasAPIToken else {
-            connectionSucceeded = false
-            connectionMessage = "Add an Integration API token before testing the connection."
-            return
-        }
-
+    func prepareLogin() async {
+        rebuildClients()
         do {
-            let machines = try await apiClient.listMachines()
-            connectionSucceeded = true
-            connectionMessage = "Connected to \(settings.normalizedServerURL.host ?? settings.serverURL). \(machines.count) machine\(machines.count == 1 ? "" : "s") visible."
+            let status = try await authClient.status()
+            DiagnosticsLog.shared.log("auth", "Status code \(status.code)")
+            if status.code == SHAuthStatus.loggedIn, authClient.currentSessionToken() != nil {
+                await enterConsole()
+                return
+            }
+            if status.code == SHAuthStatus.mfaPending {
+                let challenge = try await authClient.startMFA()
+                authStep = .mfa(challenge)
+            }
+            if status.code == SHAuthStatus.passwordResetRequired {
+                authStep = .passwordReset(minimumLength: 1)
+            }
+            loginOptions = (try? await authClient.loginOptions()) ?? []
         } catch {
-            connectionSucceeded = false
-            connectionMessage = error.localizedDescription
+            DiagnosticsLog.shared.error("auth", error.localizedDescription)
         }
+    }
+
+    func login(username: String, password: String) async {
+        isAuthenticating = true
+        authError = nil
+        defer { isAuthenticating = false }
+        rebuildClients()
+        do {
+            let result = try await authClient.login(username: username, password: password)
+            DiagnosticsLog.shared.log("auth", "Login success=\(result.success)")
+            try await handleLoginResult(result, username: username, password: password)
+        } catch {
+            authError = error.localizedDescription
+        }
+    }
+
+    func submitMFA(code: String) async {
+        isAuthenticating = true
+        authError = nil
+        defer { isAuthenticating = false }
+        do {
+            let result = try await authClient.submitMFA(code: code)
+            try await handleLoginResult(result, username: keychain.readCredentials()?.username ?? "", password: keychain.readCredentials()?.password ?? "")
+        } catch {
+            authError = error.localizedDescription
+        }
+    }
+
+    func resetPassword(_ password: String) async {
+        isAuthenticating = true
+        authError = nil
+        defer { isAuthenticating = false }
+        do {
+            let result = try await authClient.resetPassword(password)
+            if var stored = keychain.readCredentials() {
+                stored.password = password
+                keychain.saveCredentials(stored)
+            }
+            try await handleLoginResult(result, username: keychain.readCredentials()?.username ?? "", password: password)
+        } catch {
+            authError = error.localizedDescription
+        }
+    }
+
+    func quickSignIn() async {
+        guard let stored = keychain.readCredentials() else { return }
+        let ok = await biometrics.authenticate(reason: "Sign in to SimpleHelp Technician")
+        guard ok else { return }
+        settings.serverURL = stored.serverURL
+        isLocked = false
+        await login(username: stored.username, password: stored.password)
     }
 
     func unlock() async {
-        guard settings.biometricLockEnabled else {
+        let ok = await biometrics.authenticate(reason: "Unlock SimpleHelp Technician")
+        if ok {
             isLocked = false
-            return
+            if !isAuthenticated {
+                await quickSignIn()
+            }
         }
-        let success = await biometrics.authenticate(reason: "Unlock SimpleHelp Technician")
-        if success {
-            isLocked = false
-        }
+    }
+
+    func logout() async {
+        console.disconnect()
+        await authClient.logout()
+        isAuthenticated = false
+        authStep = .credentials
+        sessionLaunch = nil
+    }
+
+    func openSession(targetID: String, title: String) {
+        sessionLaunch = SessionLaunch(targetID: targetID, title: title)
     }
 
     func handleScenePhase(_ phase: ScenePhase) {
@@ -143,15 +134,38 @@ final class AppModel {
         }
     }
 
-    func openConsole() {
-        sessionLaunch = .console()
+    private func handleLoginResult(_ result: LoginResult, username: String, password: String) async throws {
+        if !result.success && authClient.currentSessionToken() == nil && authStep == .credentials {
+            throw AuthError.rejected
+        }
+        if result.passwordResetRequired {
+            authStep = .passwordReset(minimumLength: result.minimumPasswordLength)
+            return
+        }
+        if result.mfaSetupSecret != nil || result.emailMFARequired || result.appMFARequired {
+            let challenge = try await authClient.startMFA()
+            authStep = .mfa(challenge)
+            return
+        }
+        if !username.isEmpty {
+            keychain.saveCredentials(StoredCredentials(serverURL: settings.serverURL, username: username, password: password))
+        }
+        await enterConsole()
     }
 
-    func openRemote(machine: Machine, terminal: Bool = false) {
-        sessionLaunch = .remote(machine: machine, terminal: terminal)
+    private func enterConsole() async {
+        rebuildClients()
+        isAuthenticated = true
+        authStep = .credentials
+        console.connect()
     }
 
-    func openSupport(customerID: String, title: String) {
-        sessionLaunch = .support(customerID: customerID, title: title)
+    private func rebuildClients() {
+        authClient = AuthClient(serverURL: settings.normalizedServerURL, session: urlSession, keychain: keychain)
+        console.disconnect()
+        console = ConsoleClient(settings: settings, auth: authClient, urlSession: urlSession)
+        console.onChange = { [weak self] in
+            self?.consoleTick += 1
+        }
     }
 }

@@ -1,24 +1,70 @@
 import Foundation
 import Security
 
-struct KeychainStore: Sendable {
-    private let service = "me.hpconnect.SimpleHelpTech"
-    private let account = "apiToken"
+struct StoredCredentials: Equatable {
+    var serverURL: String
+    var username: String
+    var password: String
+}
 
-    func saveToken(_ token: String) {
-        deleteToken()
-        let data = Data(token.utf8)
+struct KeychainStore: Sendable {
+    private let service = "me.hpconnect.SimpleHelpTech.v2"
+
+    func saveCredentials(_ credentials: StoredCredentials) {
+        save(account: "serverURL", value: credentials.serverURL)
+        save(account: "username", value: credentials.username)
+        save(account: "password", value: credentials.password)
+    }
+
+    func readCredentials() -> StoredCredentials? {
+        guard let server = read(account: "serverURL"),
+              let username = read(account: "username"),
+              let password = read(account: "password"),
+              !username.isEmpty else {
+            return nil
+        }
+        return StoredCredentials(serverURL: server, username: username, password: password)
+    }
+
+    func deleteCredentials() {
+        delete(account: "serverURL")
+        delete(account: "username")
+        delete(account: "password")
+    }
+
+    func saveDeviceKey(_ key: String, host: String) {
+        save(account: "deviceKey.\(host)", value: key)
+    }
+
+    func readDeviceKey(host: String) -> String? {
+        read(account: "deviceKey.\(host)")
+    }
+
+    func saveSessionToken(_ token: String) {
+        save(account: "sessionToken", value: token)
+    }
+
+    func readSessionToken() -> String? {
+        read(account: "sessionToken")
+    }
+
+    func deleteSessionToken() {
+        delete(account: "sessionToken")
+    }
+
+    private func save(account: String, value: String) {
+        delete(account: account)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            kSecValueData as String: data
+            kSecValueData as String: Data(value.utf8)
         ]
         SecItemAdd(query as CFDictionary, nil)
     }
 
-    func readToken() -> String? {
+    private func read(account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -28,13 +74,11 @@ struct KeychainStore: Sendable {
         ]
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else {
-            return nil
-        }
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
-    func deleteToken() {
+    private func delete(account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

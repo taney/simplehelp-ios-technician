@@ -1,27 +1,28 @@
 # SimpleHelp Technician for iOS
 
-Native SwiftUI technician app for SimpleHelp **6.5.0.0**, defaulting to [https://hpconnect.me](https://hpconnect.me). The dashboard talks to the Integration API (`/api/v1/...`). Remote control, terminal, and support sessions run in a tuned `WKWebView` around the WebTech console at `/webapps/technician/`.
+Native SwiftUI technician app for SimpleHelp, defaulting to [https://hpconnect.me](https://hpconnect.me). Version 2 is a fully native client: technician username/password login, MFA, console lists, remote desktop, and terminal all run without `WKWebView` and without the Integration API.
 
-The layout is adaptive: tabbed navigation on compact iPhone, and a multi-column `NavigationSplitView` on iPad and large unfolded displays.
+The layout is adaptive. Compact iPhone uses a single-column console and a compact session HUD. The unfolded iPhone Duo inner display and iPad use a side-by-side `NavigationSplitView`, a full-bleed remote canvas, and an optional split of remote desktop plus native terminal.
+
+Protocol details live in [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md).
 
 ## Requirements
 
-- Xcode 15 or 16
+- Xcode 15 or later
 - iOS 17.0+
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen)
-- A SimpleHelp Integration API token (dashboard)
-- A technician login for WebTech sessions (username, password, and TOTP or email 2FA)
+- A SimpleHelp technician account (username, password, and email or TOTP MFA if required)
 
 No third-party Swift packages are used.
 
-## Generate an API token
+## Sign in
 
-1. Sign in to the SimpleHelp Technician Console as an administrator.
-2. Open **Administration → Integrations**.
-3. Enable the Integration API if needed and create a token with permission to list machines, sessions, tools, alerts, and history.
-4. Copy the token. This app never ships with a token and does not store one in source control.
+1. Enter the server URL. The default is `https://hpconnect.me`.
+2. Sign in with the same technician username and password used by WebTech.
+3. Complete email or authenticator MFA, or a forced password reset, if the server asks.
+4. Credentials are stored in the iOS Keychain. Face ID / Touch ID can unlock them for quick sign-in.
 
-The token is saved in the iOS Keychain (`Security.framework`). The server URL defaults to `https://hpconnect.me` and can be changed in Setup or Settings.
+The app persists the `shelp-tc-sessionid` cookie and opens `wss://<host>/` for the console and for each remote session.
 
 ## Open the project
 
@@ -31,25 +32,25 @@ xcodegen generate
 open SimpleHelpTech.xcodeproj
 ```
 
-Select an iPhone or iPad simulator, or a signed device, and run the **SimpleHelpTech** scheme.
-
-On first launch:
-
-1. Confirm the server URL.
-2. Paste the Integration API token.
-3. Tap **Test Connection**.
-4. Optionally open the WebTech console before a token is configured.
-
-WebTech login cookies persist across launches through `WKWebsiteDataStore.default()`.
+Run the **SimpleHelpTech** scheme on an iPhone, iPhone Duo, or iPad simulator, or on a signed device.
 
 ## App features
 
-- Machines: search, group and online filters, thumbnails, pull-to-refresh, hardware, monitoring, screen preview, notes, and properties.
-- Queue: waiting support customers plus active support and access sessions, with one-tap WebTech launch.
-- Toolbox: list scripts, pick one or more machines, run a tool, and poll status plus console output.
-- Alerts and history from the Integration API.
-- Remote session HUD: virtual trackpad, technician keybar (`Esc`, `Tab`, sticky `Ctrl`/`Alt`/`Cmd/Win`, arrows, `F1`–`F12`, `Ctrl+Alt+Del`, paste text), fit-to-screen, fullscreen, and reload.
-- Optional Face ID / Touch ID app lock.
+- Native login, MFA, password reset, logout, and remembered-device handshake.
+- Live Remote Access machine list with search, group filter, online state, and one-tap connect.
+- Support queue connect and active session terminate.
+- Native remote desktop: `SHWB` and JSON PNG tiles, multi-monitor switching, pinch-zoom canvas, trackpad and direct-touch modes, technician key bar, clipboard, Ctrl+Alt+Del, and machine-password prompt.
+- Native ANSI terminal on the same session socket, with post-resize rows/cols and Windows vs Unix shell selection.
+- Protocol diagnostics drawer for handshake replies, frame counters, and tile errors.
+
+## Tests
+
+```bash
+xcodegen generate
+xcodebuild -project SimpleHelpTech.xcodeproj -scheme SimpleHelpTech -destination 'platform=iOS Simulator,name=iPhone 16' test
+```
+
+Unit tests cover the `SHWB` single/batch parser, plane 0/1/2 multiplexer, Java keycode mapper, and auth/handshake payload encoding.
 
 ## GitHub Actions IPA
 
@@ -58,28 +59,22 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml)
 On `macos-latest` the workflow:
 
 1. Installs XcodeGen and generates `SimpleHelpTech.xcodeproj`.
-2. Builds a Release `iphoneos` binary with `CODE_SIGNING_ALLOWED=NO`.
-3. Packages `SimpleHelpTech-unsigned.ipa` (`Payload/SimpleHelpTech.app`).
-4. Uploads the unsigned IPA as the `SimpleHelpTech-unsigned-ipa` artifact.
+2. Runs the unit tests on an iPhone simulator.
+3. Builds a Release `iphoneos` binary with `CODE_SIGNING_ALLOWED=NO`.
+4. Packages `SimpleHelpTech-unsigned.ipa` (`Payload/SimpleHelpTech.app`).
+5. Uploads the unsigned IPA as the `SimpleHelpTech-unsigned-ipa` artifact.
 
-If these repository secrets are present, the same workflow also builds and uploads `SimpleHelpTech-signed.ipa`:
+Version tags (`v*`) and `workflow_dispatch` also publish the IPA files to a GitHub Release.
 
-- `IOS_P12_BASE64` — base64-encoded signing certificate (`.p12`)
-- `IOS_P12_PASSWORD` — password for that `.p12`
-- `IOS_PROVISION_BASE64` — base64-encoded `.mobileprovision`
+If these repository secrets are present, the workflow also builds `SimpleHelpTech-signed.ipa`:
 
-Encode secrets with:
-
-```bash
-base64 -i Certificates.p12 | pbcopy
-base64 -i profile.mobileprovision | pbcopy
-```
+- `IOS_P12_BASE64`
+- `IOS_P12_PASSWORD`
+- `IOS_PROVISION_BASE64`
 
 ## Sign and sideload the unsigned IPA
 
 The unsigned artifact is ready for a signing service such as [arcticsign.io](https://arcticsign.io), or for local signing with a `.p12` certificate and `.mobileprovision` profile.
-
-Local example with `codesign` after installing the certificate and profile:
 
 ```bash
 unzip SimpleHelpTech-unsigned.ipa
@@ -90,5 +85,3 @@ zip -qry SimpleHelpTech-signed.ipa Payload
 ```
 
 Then install with Apple Configurator, Sideloadly, AltStore, or another sideload tool that matches your provisioning profile.
-
-The WebTech session view still requires a normal technician login. The Integration API token does not replace WebTech authentication or 2FA.
