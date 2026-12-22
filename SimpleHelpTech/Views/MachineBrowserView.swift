@@ -31,6 +31,43 @@ struct MachineBrowserView: View {
                     }
                 }
             }
+            if !model.localSessions.isEmpty {
+                Section("Open Sessions") {
+                    ForEach(model.localSessions) { session in
+                        Button {
+                            model.switchToSession(session)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(sessionStatusColor(session))
+                                    .frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(session.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text(session.status)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text("Switch")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .swipeActions {
+                            Button("Close", role: .destructive) {
+                                model.endLocalSession(session)
+                            }
+                        }
+                    }
+                    if let message = model.sessionLimitMessage {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
             if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let pinned = model.favorites.pinnedMachines(from: model.console.machines)
                 let recent = model.favorites.recentMachines(from: model.console.machines)
@@ -208,6 +245,13 @@ struct MachineBrowserView: View {
         }
     }
 
+    private func sessionStatusColor(_ session: LocalRemoteSession) -> Color {
+        let live = model.liveSessions[session.targetID]
+        if live?.connectionFailed == true { return .red }
+        if live?.status == "Connected" { return .green }
+        return .orange
+    }
+
     private var statusTitle: String {
         if model.console.isReady { return "Console connected" }
         if model.console.isReconnecting { return "Reconnecting" }
@@ -311,6 +355,8 @@ struct MachineInspectorView: View {
     @State private var lanIPs: [String] = []
     @State private var lanStatus = ""
     @State private var copiedLabel = ""
+    @State private var disks: [DiskVolume] = []
+    @State private var diskStatus = ""
 
     var body: some View {
         List {
@@ -338,6 +384,7 @@ struct MachineInspectorView: View {
                 copyable("Hostname", machine.hostname)
                 lanIPRows
                 copyable("WAN IP", machine.wanIP)
+                diskRows
                 labeled("Machine ID", machine.machineID)
                 if !copiedLabel.isEmpty {
                     Text("Copied \(copiedLabel)")
@@ -349,6 +396,11 @@ struct MachineInspectorView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                if !diskStatus.isEmpty {
+                    Text(diskStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .navigationTitle(machine.displayName)
@@ -356,6 +408,14 @@ struct MachineInspectorView: View {
             lanIPs = machine.lanIPs
             if lanIPs.isEmpty {
                 lanStatus = model.hasIntegrationAPIToken ? "Looking up LAN IP…" : ""
+            }
+            disks = await model.fetchMachineDisks(machineID: machine.machineID)
+            if disks.isEmpty {
+                diskStatus = model.hasIntegrationAPIToken
+                    ? "No disk size or usage was returned for this machine."
+                    : "Disk usage appears when monitoring or machine properties report volumes."
+            } else {
+                diskStatus = ""
             }
             let remote = await model.fetchMachineLANIPs(machineID: machine.machineID)
             lanIPs = MachineNetworkInfo.merging(machine.lanIPs, remote)
@@ -365,6 +425,29 @@ struct MachineInspectorView: View {
                     : "LAN IP appears when the machine list or Integration API reports local adapters."
             } else {
                 lanStatus = ""
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var diskRows: some View {
+        if disks.isEmpty {
+            labeled("Disk Size & Usage", "")
+        } else {
+            ForEach(disks) { volume in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(disks.count == 1 ? "Disk Size & Usage" : volume.name)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(volume.summary)
+                    }
+                    if let percent = volume.resolvedUsedPercent {
+                        ProgressView(value: percent, total: 100)
+                            .tint(percent >= 90 ? .red : Color.accentColor)
+                    }
+                }
+                .padding(.vertical, 2)
             }
         }
     }

@@ -330,7 +330,9 @@ Requests are wrapped:
 | End session / disconnect | \`{"type":202113158}\` (COMMAND_TERMINATE_SESSION), then close the WS after 1 s |
 | Remote OS info (terminal shell choice) | \`{"type": <MSG.COMMAND_GET_MACHINE_INFO>}\`. **[quirk]** the constant is commented out in \`msg.js\`, so the shipped client serialises \`command: {}\` (undefined fields are dropped). The expected value is **-1061158878**. Response: \`{ os: { base_type: "WINDOWS" \| ... } }\` |
 
-Defined but **not used** by WebTech: COMMAND_BLANK_SCREEN (-1061158873), COMMAND_LOCK_DESKTOP (-1061158784), COMMAND_BLOCK_CONTROL (-1061158872), COMMAND_REBOOT (-1061158879), COMMAND_MONITOR_OFF (-1061158800), quality/compression (\`COMMAND_SET_COMPRESSION\`), bandwidth, and audio capture. A native client could try them, but server support through the WebTech bridge is unverified.
+Defined but **not used** by WebTech: COMMAND_BLANK_SCREEN (-1061158873), COMMAND_LOCK_DESKTOP (-1061158784), COMMAND_BLOCK_CONTROL (-1061158872), COMMAND_REBOOT (-1061158879), COMMAND_MONITOR_OFF (-1061158800), quality/compression (\`COMMAND_SET_COMPRESSION\`), bandwidth, and audio capture. A native client could try them, but server support through the WebTech bridge is unverified. The iOS client sends \`COMMAND_REBOOT\` and, if the bridge does not acknowledge it, offers a Terminal restart fallback.
+
+File transfer constants \`FTP_*\` (458752+) are present in \`msg.js\`, but WebTech never constructs an FTP client or registers an FTP sub-plane. The native File Transfer sheet sends those messages on session sub-plane 6 and reports the limitation if no reply arrives.
 
 ### 3.6 Clipboard (sub-plane 2)
 | Direction | message |

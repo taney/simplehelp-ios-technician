@@ -47,6 +47,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     @Published var terminalBytesReceived = 0
     @Published var terminalShell = 0
     @Published var cadStatus = ""
+    @Published var rebootStatus = ""
+    @Published var fileTransfer = FileTransferState()
+    private var downloadBuffer = Data()
+    private var downloadName = "download.bin"
     @Published var clipboardText = ""
     @Published var isTerminated = false
     @Published var connectionFailed = false
@@ -355,6 +359,105 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         await sendAsync(command: command)
     }
 
+    func rebootRemoteMachine() {
+        rebootStatus = "Sending COMMAND_REBOOT…"
+        Task {
+            await sendAsync(command: RemoteRestart.command()) { [weak self] response in
+                guard let self else { return }
+                if ElevationAndRun.isError(response) || response["type"].int == SHMsg.error {
+                    self.rebootStatus = "The server did not acknowledge COMMAND_REBOOT. Use the Terminal restart fallback."
+                } else {
+                    self.rebootStatus = "Restart requested"
+                }
+                self.note("REBOOT reply type=\(response["type"].int ?? 0)")
+            }
+            try? await Task.sleep(for: .seconds(2))
+            if self.rebootStatus == "Sending COMMAND_REBOOT…" {
+                self.rebootStatus = "No reboot acknowledgement from the WebTech bridge. Use the Terminal restart fallback."
+            }
+        }
+    }
+
+    func sendTerminalRestartFallback() {
+        let command = RemoteRestart.terminalCommand(os: osKind)
+        openTerminal()
+        sendTerminal(command)
+        rebootStatus = "Sent Terminal restart command"
+        note("Terminal restart fallback os=\(osKind.rawValue)")
+    }
+
+    func browseRemotePath(_ path: String) {
+        fileTransfer.phase = .listing
+        fileTransfer.currentPath = path
+        fileTransfer.status = "Listing \(path.isEmpty ? "volumes" : path)…"
+        fileTransfer.lastError = ""
+        Task {
+            if path.isEmpty {
+                try? await sendSession(subplane: FileTransferProtocol.subplane, payload: FileTransferProtocol.volumesRequest())
+            } else {
+                try? await sendSession(subplane: FileTransferProtocol.subplane, payload: FileTransferProtocol.intoDir(path))
+            }
+            try? await Task.sleep(for: .seconds(2.5))
+            if fileTransfer.phase == .listing {
+                fileTransfer.phase = .failed
+                fileTransfer.lastError = FileTransferProtocol.limitation
+                fileTransfer.status = "No file-transfer reply from the WebTech bridge."
+            }
+        }
+    }
+
+    func downloadRemoteFile(_ entry: RemoteFileEntry) {
+        fileTransfer.phase = .downloading
+        fileTransfer.progress = 0
+        fileTransfer.bytesTransferred = 0
+        fileTransfer.bytesExpected = entry.size ?? 0
+        fileTransfer.downloadedFileURL = nil
+        fileTransfer.status = "Downloading \(entry.name)…"
+        downloadBuffer = Data()
+        downloadName = entry.name
+        Task {
+            try? await sendSession(subplane: FileTransferProtocol.subplane, payload: FileTransferProtocol.requestFile(entry.path))
+            try? await Task.sleep(for: .seconds(4))
+            if fileTransfer.phase == .downloading {
+                fileTransfer.phase = .failed
+                fileTransfer.lastError = FileTransferProtocol.limitation
+                fileTransfer.status = "Download did not start. The WebTech bridge may not expose FTP."
+            }
+        }
+    }
+
+    func uploadLocalFile(url: URL, remoteDirectory: String) {
+        fileTransfer.phase = .uploading
+        fileTransfer.progress = 0
+        fileTransfer.status = "Uploading \(url.lastPathComponent)…"
+        Task {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let data = try Data(contentsOf: url)
+                fileTransfer.bytesExpected = Int64(data.count)
+                let remotePath = FileTransferProtocol.join(remoteDirectory, url.lastPathComponent)
+                try await sendSession(subplane: FileTransferProtocol.subplane, payload: FileTransferProtocol.fileName(remotePath, size: Int64(data.count)))
+                let chunk = 24_000
+                var offset = 0
+                while offset < data.count {
+                    let end = min(offset + chunk, data.count)
+                    try await sendSession(subplane: FileTransferProtocol.subplane, payload: FileTransferProtocol.fileData(data.subdata(in: offset..<end)))
+                    offset = end
+                    fileTransfer.bytesTransferred = Int64(offset)
+                    fileTransfer.progress = data.isEmpty ? 1 : Double(offset) / Double(data.count)
+                }
+                try await sendSession(subplane: FileTransferProtocol.subplane, payload: FileTransferProtocol.fileEnd())
+                fileTransfer.phase = .finished
+                fileTransfer.status = "Upload sent for \(url.lastPathComponent). If the remote folder does not change, the WebTech bridge likely ignored FTP."
+            } catch {
+                fileTransfer.phase = .failed
+                fileTransfer.lastError = error.localizedDescription
+                fileTransfer.status = "Upload failed"
+            }
+        }
+    }
+
     func sendCAD() {
         cadStatus = "Requesting Ctrl+Alt+Del…"
         Task {
@@ -604,6 +707,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         case 2: handleClipboard(nested.payload)
         case 4: handleAsync(nested.payload)
         case 5: handleTerminal(nested.payload)
+        case FileTransferProtocol.subplane: handleFileTransfer(nested.payload)
         default: break
         }
     }
@@ -767,6 +871,42 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private var asyncHandlers: [String: (JSONValue) -> Void] = [:]
+
+    private func handleFileTransfer(_ payload: JSONValue) {
+        let type = payload["type"].int ?? 0
+        switch type {
+        case SHMsg.ftpDir, SHMsg.ftpVolumes:
+            fileTransfer.entries = FileTransferProtocol.parseEntries(payload, currentPath: fileTransfer.currentPath)
+            fileTransfer.phase = .idle
+            fileTransfer.status = fileTransfer.entries.isEmpty ? "Empty folder" : "\(fileTransfer.entries.count) items"
+        case SHMsg.ftpFilename:
+            downloadName = payload["filename"].string ?? payload["name"].string ?? downloadName
+            fileTransfer.bytesExpected = Int64(payload["size"].int ?? payload["length"].int ?? 0)
+            downloadBuffer = Data()
+            fileTransfer.phase = .downloading
+        case SHMsg.ftpFileData:
+            if let chunk = FileTransferProtocol.decodeFileChunk(payload) {
+                downloadBuffer.append(chunk)
+                fileTransfer.bytesTransferred = Int64(downloadBuffer.count)
+                if fileTransfer.bytesExpected > 0 {
+                    fileTransfer.progress = min(Double(downloadBuffer.count) / Double(fileTransfer.bytesExpected), 1)
+                }
+            }
+        case SHMsg.ftpFileEnd:
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(downloadName)
+            try? downloadBuffer.write(to: url)
+            fileTransfer.downloadedFileURL = url
+            fileTransfer.phase = .finished
+            fileTransfer.progress = 1
+            fileTransfer.status = "Downloaded \(downloadName)"
+        case SHMsg.ftpError:
+            fileTransfer.phase = .failed
+            fileTransfer.lastError = payload["error"].string ?? payload["message"].string ?? "Remote file transfer error"
+            fileTransfer.status = fileTransfer.lastError
+        default:
+            break
+        }
+    }
 
     private func handleTerminal(_ payload: JSONValue) {
         logTerminal("in", json: payload)

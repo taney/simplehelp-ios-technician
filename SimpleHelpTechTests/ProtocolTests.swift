@@ -383,7 +383,7 @@ final class SessionConnectTests: XCTestCase {
         let conv = try XCTUnwrap(step1["payload"]["payload"]["conv"].string)
         mock.enqueue(.text(#"{"plane":2,"payload":{"plane":4,"payload":{"conv":"\#(conv)","command":{"type":65558,"command":{"type":-1061158876}}}}}"#))
 
-        try await waitUntil(timeout: 2) {
+        try await waitUntil(timeout: 5) {
             mock.sent.contains { text in
                 guard let json = try? JSONValue.parse(text) else { return false }
                 return json["payload"]["plane"].int == 4

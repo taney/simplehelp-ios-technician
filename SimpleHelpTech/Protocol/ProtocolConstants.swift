@@ -65,7 +65,18 @@ enum SHMsg {
     static let errorElevationRequired = -421134336
     static let commandSessionInfo = -791674879
     static let commandTerminateSession = 202113158
+    static let commandReboot = -1061158879
     static let waylandCaptureWarning = 196658
+
+    static let ftpVolumes = 458753
+    static let ftpDir = 458755
+    static let ftpIntoDir = 458757
+    static let ftpFilename = 458758
+    static let ftpFileData = 458759
+    static let ftpFileEnd = 458760
+    static let ftpExitDir = 458768
+    static let ftpRequestFile = 458769
+    static let ftpError = 458802
 
     static let terminalCommand = 655362
     static let terminalOutput = 655363

@@ -16,6 +16,8 @@ final class AppModel {
     var integrationAPI: IntegrationAPIClient
     var favorites = MachineFavoritesStore()
     var liveSessions: [String: SessionClient] = [:]
+    var sessionManager = MultiSessionManager()
+    var sessionLimitMessage: String?
     var isAuthenticated = false
     var isLocked = false
     var isAuthenticating = false
@@ -158,6 +160,7 @@ final class AppModel {
     func logout() async {
         liveSessions.values.forEach { $0.disconnect() }
         liveSessions.removeAll()
+        sessionManager.closeAll()
         console.disconnect()
         await authClient.logout()
         isAuthenticated = false
@@ -191,21 +194,24 @@ final class AppModel {
     }
 
     func openSession(targetID: String, title: String, osHint: String = "") {
-        let launch = SessionLaunch(targetID: targetID, title: title, osHint: osHint)
-        favorites.recordRecent(targetID)
-        DiagnosticsLog.shared.log("session", "Opening session UI for \(title) id=\(targetID)")
-        sessionLaunch = launch
-        if let index = localSessions.firstIndex(where: { $0.targetID == targetID }) {
-            localSessions[index].status = "Connecting"
-            localSessions[index].startedAt = launch.startedAt
-            localSessions[index].id = launch.id
-        } else {
-            localSessions.insert(
-                LocalRemoteSession(id: launch.id, targetID: targetID, title: title, startedAt: launch.startedAt, status: "Connecting"),
-                at: 0
-            )
+        do {
+            let opened = try sessionManager.open(targetID: targetID, title: title)
+            localSessions = sessionManager.sessions
+            sessionLimitMessage = nil
+            let launch = SessionLaunch(id: opened.id, targetID: targetID, title: title, osHint: osHint)
+            favorites.recordRecent(targetID)
+            DiagnosticsLog.shared.log("session", "Opening session UI for \(title) id=\(targetID) live=\(sessionManager.count)")
+            sessionLaunch = launch
+            consoleTick += 1
+        } catch {
+            sessionLimitMessage = "You can keep up to \(MultiSessionManager.maxConcurrent) live sessions. Close one before opening another machine."
+            DiagnosticsLog.shared.log("session", sessionLimitMessage ?? "Session limit reached")
+            consoleTick += 1
         }
-        consoleTick += 1
+    }
+
+    func switchToSession(_ session: LocalRemoteSession) {
+        openSession(targetID: session.targetID, title: session.title)
     }
 
     func closeSessionUI() {
@@ -215,9 +221,14 @@ final class AppModel {
     func endLocalSession(_ session: LocalRemoteSession) {
         liveSessions[session.targetID]?.disconnect()
         liveSessions.removeValue(forKey: session.targetID)
-        localSessions.removeAll { $0.id == session.id || $0.targetID == session.targetID }
+        sessionManager.close(targetID: session.targetID)
+        localSessions = sessionManager.sessions
         if sessionLaunch?.targetID == session.targetID {
-            sessionLaunch = nil
+            if let next = localSessions.first {
+                sessionLaunch = SessionLaunch(id: next.id, targetID: next.targetID, title: next.title)
+            } else {
+                sessionLaunch = nil
+            }
         }
         consoleTick += 1
     }
@@ -240,6 +251,22 @@ final class AppModel {
             machineID: machineID,
             token: keychain.readIntegrationAPIToken() ?? ""
         )
+    }
+
+    func fetchMachineDisks(machineID: String) async -> [DiskVolume] {
+        guard hasIntegrationAPIToken else { return [] }
+        let token = keychain.readIntegrationAPIToken() ?? ""
+        var volumes: [DiskVolume] = []
+        if let details = try? await integrationAPI.fetchMachineDetails(machineID: machineID, token: token) {
+            volumes = MachineDiskInfo.merging(volumes, MachineDiskInfo.volumes(from: details))
+        }
+        if let monitoring = try? await integrationAPI.fetchMachineMonitoring(machineID: machineID, token: token) {
+            volumes = MachineDiskInfo.merging(volumes, MachineDiskInfo.volumes(from: monitoring))
+        }
+        if volumes.isEmpty, let properties = try? await fetchServerMachineProperties(machineID: machineID) {
+            volumes = MachineDiskInfo.volumes(fromProperties: properties)
+        }
+        return volumes
     }
 
     func fetchMachineLANIPs(machineID: String) async -> [String] {

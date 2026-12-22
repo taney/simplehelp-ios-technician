@@ -59,9 +59,12 @@ struct SessionHostView: View {
     @State private var keyboardOverlap: CGFloat = 0
     @State private var shortcutPreferences = ShortcutBarStore.load()
     @State private var showShortcutCustomize = false
+    @State private var showFileTransfer = false
+    @State private var confirmRestart = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let _ = model.consoleTick
         GeometryReader { proxy in
             let wide = proxy.size.width >= 900 || horizontalSizeClass == .regular
             let chromeExclusions = SessionChrome.exclusionRects(in: proxy.size, expanded: toolbarExpanded)
@@ -79,10 +82,15 @@ struct SessionHostView: View {
                 }
             }
             .overlay(alignment: .top) {
-                HStack(alignment: .top, spacing: 8) {
-                    menuButton
-                    Spacer(minLength: 8)
-                    sessionToolbar(wide: wide, width: max(proxy.size.width - 118, 180))
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
+                        menuButton
+                        Spacer(minLength: 8)
+                        sessionToolbar(wide: wide, width: max(proxy.size.width - 118, 180))
+                    }
+                    if model.localSessions.count > 1 {
+                        sessionSwitcher
+                    }
                 }
                 .padding(.top, 10)
                 .padding(.horizontal, 10)
@@ -105,6 +113,20 @@ struct SessionHostView: View {
         }
         .sheet(isPresented: $showShortcutCustomize) {
             ShortcutCustomizeView(preferences: $shortcutPreferences)
+        }
+        .sheet(isPresented: $showFileTransfer) {
+            FileTransferSheet(session: session)
+        }
+        .alert("Restart \(session.machineTitle.isEmpty ? session.launch.title : session.machineTitle)?", isPresented: $confirmRestart) {
+            Button("Cancel", role: .cancel) {}
+            Button("Restart Machine", role: .destructive) {
+                session.rebootRemoteMachine()
+            }
+            Button("Restart via Terminal") {
+                session.sendTerminalRestartFallback()
+            }
+        } message: {
+            Text(RemoteRestart.confirmationMessage(machineName: session.machineTitle.isEmpty ? session.launch.title : session.machineTitle))
         }
         .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
             if toolbarExpanded, Date().timeIntervalSince(lastInteraction) > 3.5 {
@@ -242,6 +264,7 @@ struct SessionHostView: View {
                         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
                     }
                     pillButton("Clipboard", "doc.on.clipboard") { showClipboard = true }
+                    pillButton("Files", "folder") { showFileTransfer = true }
                     pillButton(fitMode ? "Fit" : "Zoom", fitMode ? "arrow.up.left.and.arrow.down.right" : "plus.magnifyingglass") {
                         if fitMode {
                             oneToOneToken += 1
@@ -298,6 +321,8 @@ struct SessionHostView: View {
                             Button(quality.title) { session.setQuality(quality) }
                         }
                         Button("Customize Shortcuts") { showShortcutCustomize = true }
+                        Button("File Transfer") { showFileTransfer = true }
+                        Button("Restart Machine", role: .destructive) { confirmRestart = true }
                         Button("Diagnostics") { showDiagnostics = true }
                         Button("Main Menu") { showMainMenu = true }
                         Button("Return to Console") {
@@ -328,7 +353,7 @@ struct SessionHostView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(.ultraThinMaterial, in: Capsule())
-                Text(session.cadStatus.isEmpty ? (session.machineTitle.isEmpty ? session.status : session.machineTitle) : session.cadStatus)
+                Text(statusCaption)
                     .font(.caption2)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -338,6 +363,42 @@ struct SessionHostView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { bumpHUD() }
+    }
+
+    private var statusCaption: String {
+        if !session.rebootStatus.isEmpty { return session.rebootStatus }
+        if !session.cadStatus.isEmpty { return session.cadStatus }
+        return session.machineTitle.isEmpty ? session.status : session.machineTitle
+    }
+
+    private var sessionSwitcher: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(model.localSessions) { item in
+                    Button {
+                        model.switchToSession(item)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(item.targetID == session.launch.targetID ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(item.title)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Close Session", role: .destructive) {
+                            model.endLocalSession(item)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private var monitorSwitcher: some View {

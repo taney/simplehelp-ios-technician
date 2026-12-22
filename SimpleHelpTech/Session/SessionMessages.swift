@@ -125,7 +125,7 @@ enum SessionLayoutMode: String, Equatable {
 }
 
 enum SessionChrome {
-    static let expandedToolbarHeight: CGFloat = 128
+    static let expandedToolbarHeight: CGFloat = 168
     static let collapsedHandleSize = CGSize(width: 52, height: 36)
     static let collapsedMenuSize = CGSize(width: 92, height: 36)
 

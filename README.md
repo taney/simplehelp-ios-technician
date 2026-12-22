@@ -6,7 +6,7 @@ The app is built for iPhone Duo. CI compiles with **Xcode 27.1** and the **`ipho
 
 Protocol notes live in [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md).
 
-Current marketing version: **2.0.16**.
+Current marketing version: **2.1.0**.
 
 ## Requirements
 
@@ -31,7 +31,8 @@ No third-party Swift packages are used.
 
 - Live Remote Access machine list with nested `/` groups such as `CWDL - CWDL CPAs / Servers`, collapsible folders, search, and online/total badges.
 - **Pinned & Recent** sits at the top of Machines. Pin or unpin with the pin button or a swipe action. Pins and the last eight sessions stay on this iPhone.
-- Device Information shows hostname, **LAN IP**, and WAN IP. LAN IP is read from WebTech machine fields such as `ipAddresses`, `lanIP`, and `localIP`, then from Integration API `/api/v1/machines/get` adapter `ip` values when a token is saved. Multiple local IPs are listed separately, and each address can be copied with one tap.
+- Device Information shows hostname, **LAN IP**, WAN IP, and **Disk Size & Usage**. LAN IP is read from WebTech machine fields such as `ipAddresses`, `lanIP`, and `localIP`, then from Integration API `/api/v1/machines/get` adapter `ip` values when a token is saved. Disk volumes come from machine details, `/api/v1/machines/monitoring/get` (`disks[].name` and `usedPercentage`), and disk-related machine properties, including bytes, GB/TB, free/total, and percentages. Multiple local IPs and volumes are listed separately, with usage bars and one-tap copy for addresses.
+- Up to **4 live sessions** can stay connected. The Machines tab shows an **Open Sessions** banner, and the session HUD has a compact switcher so hopping between machines does not re-handshake.
 - Tapping an online machine opens a native session immediately.
 - Support queue connect, active session list, and Toolbox tab.
 - Returning from the background reconnects the console socket without a POSIX abort banner.
@@ -50,6 +51,8 @@ No third-party Swift packages are used.
 - Resizable side-by-side Split Screen: desktop on the left, terminal on the right, draggable divider.
 - In-session **Menu** stays at the top-left, including when the toolbar is collapsed. It can browse machines, switch sessions, run Toolbox items, and return to the console.
 - **Clipboard** is on the primary session toolbar.
+- **Restart Machine** is in the session menu behind a confirmation that names the machine. It sends `COMMAND_REBOOT` (`-1061158879`). If the WebTech bridge does not acknowledge the command, the HUD says so and offers a one-tap Terminal fallback (`shutdown /r /t 0`, `sudo shutdown -r now`, or `sudo reboot`).
+- **File Transfer** opens from the session HUD. It can browse common paths, download a remote file to the iOS share sheet, and upload from the Files picker with progress. SimpleHelp Desktop file transfer uses `FTP_*` messages (`458752+`). WebTech does not register an FTP session plane, so this client sends those messages on sub-plane 6 and reports a clear error if the bridge does not answer.
 
 ### Clipboard & Vault
 
@@ -100,7 +103,7 @@ Open the release on the iPhone, download the `.ipa` directly, then sign and inst
 The unsigned IPA can also be signed locally:
 
 ```bash
-unzip SimpleHelpTech-v2.0.16-b<build>-unsigned.ipa
+unzip SimpleHelpTech-v2.1.0-b<build>-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -123,6 +126,8 @@ These mockups use only fake demo data such as `Acme Corp`, `HQ-DC01`, `Northwind
 
 ![Settings Appearance Mode and Color Theme picker](docs/screenshots/appearance.png)
 
+![Device Information with demo LAN IP and disk usage](docs/screenshots/device-info.png)
+
 ## Tests
 
 ```bash
@@ -130,7 +135,7 @@ xcodegen generate
 xcodebuild -project SimpleHelpTech.xcodeproj -scheme SimpleHelpTech -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, session connect, reconnect, Keychain persistence, nested machine groups, mouse/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed framing, vault storage, Toolbox `/api/v1` request construction, Toolbox group filtering, multi-machine Toolbox selection, bounded batch execution with Retry Failed, Appearance / theme persistence, monitor switching and per-monitor zoom memory, shortcut-bar persistence, pinned/recent machine ordering, quality/bandwidth grab settings, and LAN IP parsing from machine details and properties.
+Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, session connect, reconnect, Keychain persistence, nested machine groups, mouse/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed framing, vault storage, Toolbox `/api/v1` request construction, Toolbox group filtering, multi-machine Toolbox selection, bounded batch execution with Retry Failed, Appearance / theme persistence, monitor switching and per-monitor zoom memory, shortcut-bar persistence, pinned/recent machine ordering, quality/bandwidth grab settings, LAN IP parsing, disk size/usage parsing, restart command framing, file-transfer models, and multi-session switching with a four-session cap.
 
 ## GitHub Actions
 
@@ -153,13 +158,16 @@ If these repository secrets are present, the workflow also builds and attaches a
 
 ## Changelog
 
-### v2.0.16
+### v2.1.0
 - Session HUD gained a Monitor switcher (`Monitor 1`, `Monitor 2`, `All`) with per-monitor zoom and pan memory.
 - Keyboard auto-pan keeps the remote cursor visible, and a customizable shortcut bar adds Esc, Tab, Win, Ctrl, Alt, Alt+Tab, Task Manager, Win+R, Win+X, Copy, Paste, and F1–F12.
 - Bluetooth mouse and trackpad hover, scroll, right-click, and drag are supported on iOS 17+.
 - Machines can be pinned, and a Pinned & Recent section keeps frequent servers one tap away.
 - Crisp / Balanced / Low-Bandwidth quality presets write WebTech `SCREEN_GRAB` parameters, with a live latency / FPS pill. Blank Screen and Lock Input stay hidden because WebTech does not expose those commands.
-- Device Information now shows LAN IP next to WAN IP, including multiple local adapters, with one-tap copy.
+- Device Information shows LAN IP, WAN IP, and Disk Size & Usage, including multiple adapters and volumes.
+- Restart Machine asks for confirmation, sends `COMMAND_REBOOT`, and offers a Terminal fallback if the WebTech bridge does not acknowledge it.
+- In-session File Transfer can browse, download, and upload, and documents that WebTech does not open the Desktop FTP plane.
+- Up to four live sessions stay connected, with a HUD switcher and an Open Sessions banner on Machines.
 
 ### v2.0.15
 - Console Toolbox can run a tool on multiple machines with a checklist, Select All Online, Clear, Include Offline, search, and a sticky Run bar.
