@@ -126,7 +126,7 @@ enum SessionLayoutMode: String, Equatable {
 
 enum SessionChrome {
     static let expandedToolbarHeight: CGFloat = 92
-    static let collapsedHandleSize = CGSize(width: 52, height: 36)
+    static let collapsedHandleSize = CGSize(width: 148, height: 36)
 
     static func exclusionRect(in size: CGSize, expanded: Bool) -> CGRect {
         if expanded {
@@ -143,5 +143,15 @@ enum SessionChrome {
 
     static func pointerHotspotOrigin(for tip: CGPoint) -> CGPoint {
         tip
+    }
+
+    static func clampSplitRatio(_ ratio: CGFloat) -> CGFloat {
+        min(max(ratio, 0.28), 0.78)
+    }
+
+    static func splitWidths(total: CGFloat, ratio: CGFloat, divider: CGFloat = 10) -> (desktop: CGFloat, terminal: CGFloat) {
+        let usable = max(total - divider, 1)
+        let desktop = usable * clampSplitRatio(ratio)
+        return (desktop, max(usable - desktop, 1))
     }
 }

@@ -193,6 +193,24 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
     }
 
+    func runToolboxItem(_ item: ToolboxItem) async {
+        let command: [String: Any] = [
+            "type": SHMsg.commandRunToolboxItem,
+            "toolID": item.toolID,
+            "id": item.toolID,
+            "name": item.name,
+            "toolboxItemID": item.toolID
+        ]
+        note("Running toolbox item \(item.name) id=\(item.toolID)")
+        await sendAsync(command: [
+            "type": SHMsg.requestElevationAndRun,
+            "command": command
+        ]) { [weak self] response in
+            self?.handleElevationAndRun(response)
+        }
+        await sendAsync(command: command)
+    }
+
     func sendCAD() {
         cadStatus = "Requesting Ctrl+Alt+Del…"
         Task {

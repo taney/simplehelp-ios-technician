@@ -51,6 +51,7 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         didSet { applyInputMode() }
     }
     private var lastLayoutSize: CGSize = .zero
+    private var fitScale: CGFloat = 1
 
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
@@ -167,6 +168,7 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
     func zoomToFit() {
         guard displaySize.width > 0, displaySize.height > 0, bounds.width > 0, bounds.height > 0 else { return }
         let scale = min(bounds.width / displaySize.width, bounds.height / displaySize.height)
+        fitScale = scale
         scrollView.minimumZoomScale = min(scale, 1) * 0.5
         scrollView.setZoomScale(scale, animated: false)
         centerContent()
@@ -289,6 +291,18 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
     @objc private func handleTwoFingerPan(_ gesture: UIPanGestureRecognizer) {
         guard let session else { return }
         let translation = gesture.translation(in: self)
+        if scrollView.zoomScale > fitScale + 0.04 {
+            var offset = scrollView.contentOffset
+            offset.x -= translation.x
+            offset.y -= translation.y
+            let maxX = max(scrollView.contentSize.width - scrollView.bounds.width, 0)
+            let maxY = max(scrollView.contentSize.height - scrollView.bounds.height, 0)
+            offset.x = min(max(offset.x, 0), maxX)
+            offset.y = min(max(offset.y, 0), maxY)
+            scrollView.contentOffset = offset
+            gesture.setTranslation(.zero, in: self)
+            return
+        }
         if gesture.state == .began {
             wheelAccumulator = 0
         }

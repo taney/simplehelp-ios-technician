@@ -70,6 +70,8 @@ struct ConsoleShellView: View {
             SupportQueueView()
         case .sessions:
             ActiveSessionsView()
+        case .toolbox:
+            ToolboxBrowserView(machineID: nil)
         case .settings:
             SettingsView()
         }

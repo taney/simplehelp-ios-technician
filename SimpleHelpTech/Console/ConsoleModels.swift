@@ -189,6 +189,7 @@ enum ConsoleSection: String, CaseIterable, Identifiable {
     case machines
     case queue
     case sessions
+    case toolbox
     case settings
 
     var id: String { rawValue }
@@ -198,6 +199,7 @@ enum ConsoleSection: String, CaseIterable, Identifiable {
         case .machines: return "Machines"
         case .queue: return "Queue"
         case .sessions: return "Sessions"
+        case .toolbox: return "Toolbox"
         case .settings: return "Settings"
         }
     }
@@ -207,6 +209,7 @@ enum ConsoleSection: String, CaseIterable, Identifiable {
         case .machines: return "desktopcomputer"
         case .queue: return "person.2.wave.2"
         case .sessions: return "rectangle.on.rectangle"
+        case .toolbox: return "wrench.and.screwdriver"
         case .settings: return "gearshape"
         }
     }

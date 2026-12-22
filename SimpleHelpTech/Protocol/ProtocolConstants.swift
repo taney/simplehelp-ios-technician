@@ -57,6 +57,10 @@ enum SHMsg {
     static let requestElevationAndRun = 65558
     static let commandGetMachineInfo = -1061158878
     static let commandDoControlAltDelete = -1061158876
+    static let commandRunToolboxItem = -1061158811
+    static let commandRunToolboxItemStatus = -1061158810
+    static let sapiRunTool = 1511063556
+    static let muRunTool = 1589727253
     static let error = -286392320
     static let errorElevationRequired = -421134336
     static let commandSessionInfo = -791674879

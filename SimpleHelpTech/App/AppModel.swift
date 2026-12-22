@@ -12,6 +12,8 @@ final class AppModel {
 
     var authClient: AuthClient
     var console: ConsoleClient
+    var toolbox: ToolboxStore
+    var liveSessions: [String: SessionClient] = [:]
     var isAuthenticated = false
     var isLocked = false
     var isAuthenticating = false
@@ -31,7 +33,11 @@ final class AppModel {
         let auth = AuthClient(serverURL: SettingsStore().normalizedServerURL, session: urlSession, keychain: keychain)
         self.authClient = auth
         self.console = ConsoleClient(settings: settings, auth: auth, urlSession: urlSession)
+        self.toolbox = ToolboxStore(settings: settings, auth: auth, urlSession: urlSession)
         self.console.onChange = { [weak self] in
+            self?.consoleTick += 1
+        }
+        self.toolbox.onChange = { [weak self] in
             self?.consoleTick += 1
         }
         if settings.biometricLockEnabled, keychain.readCredentials() != nil {
@@ -147,6 +153,8 @@ final class AppModel {
     }
 
     func logout() async {
+        liveSessions.values.forEach { $0.disconnect() }
+        liveSessions.removeAll()
         console.disconnect()
         await authClient.logout()
         isAuthenticated = false
@@ -161,6 +169,22 @@ final class AppModel {
         } else {
             DiagnosticsLog.shared.log("session", "Machine \(machine.displayName) is offline; showing details only")
         }
+    }
+
+    func sessionClient(for launch: SessionLaunch) -> SessionClient {
+        if let existing = liveSessions[launch.targetID] {
+            return existing
+        }
+        let session = SessionClient(
+            launch: launch,
+            settings: settings,
+            auth: authClient,
+            urlSession: urlSession,
+            keychain: keychain
+        )
+        liveSessions[launch.targetID] = session
+        session.connect()
+        return session
     }
 
     func openSession(targetID: String, title: String, osHint: String = "") {
@@ -185,11 +209,29 @@ final class AppModel {
     }
 
     func endLocalSession(_ session: LocalRemoteSession) {
+        liveSessions[session.targetID]?.disconnect()
+        liveSessions.removeValue(forKey: session.targetID)
         localSessions.removeAll { $0.id == session.id || $0.targetID == session.targetID }
         if sessionLaunch?.targetID == session.targetID {
             sessionLaunch = nil
         }
         consoleTick += 1
+    }
+
+    func reloadToolbox() async {
+        let username = console.user?.username ?? keychain.readCredentials()?.username ?? ""
+        await toolbox.reload(username: username, uniqueID: console.user?.uniqueID)
+    }
+
+    func runToolboxItem(_ item: ToolboxItem, machineID: String) async {
+        let username = console.user?.username ?? keychain.readCredentials()?.username ?? ""
+        await toolbox.run(
+            item: item,
+            machineID: machineID,
+            username: username,
+            uniqueID: console.user?.uniqueID,
+            session: liveSessions[machineID]
+        )
     }
 
     func handleScenePhase(_ phase: ScenePhase) {
@@ -322,6 +364,10 @@ final class AppModel {
         console.disconnect()
         console = ConsoleClient(settings: settings, auth: authClient, urlSession: urlSession)
         console.onChange = { [weak self] in
+            self?.consoleTick += 1
+        }
+        toolbox = ToolboxStore(settings: settings, auth: authClient, urlSession: urlSession)
+        toolbox.onChange = { [weak self] in
             self?.consoleTick += 1
         }
     }

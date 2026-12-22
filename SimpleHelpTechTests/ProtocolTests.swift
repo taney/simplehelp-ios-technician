@@ -924,6 +924,52 @@ final class SessionInputProtocolTests: XCTestCase {
         XCTAssertEqual(SessionChrome.pointerHotspotOrigin(for: tip), tip)
     }
 
+    func testSplitRatioClampsAndKeepsBothPanesVisible() {
+        XCTAssertEqual(SessionChrome.clampSplitRatio(0.1), 0.28)
+        XCTAssertEqual(SessionChrome.clampSplitRatio(0.9), 0.78)
+        XCTAssertEqual(SessionChrome.clampSplitRatio(0.58), 0.58)
+        let widths = SessionChrome.splitWidths(total: 1000, ratio: 0.58)
+        XCTAssertEqual(widths.desktop + widths.terminal, 990, accuracy: 0.01)
+        XCTAssertGreaterThan(widths.desktop, widths.terminal)
+        let tight = SessionChrome.splitWidths(total: 1000, ratio: 0.05)
+        XCTAssertEqual(tight.desktop, 990 * 0.28, accuracy: 0.01)
+    }
+
+    func testToolboxItemParsingAndRunEnvelope() throws {
+        let json = try JSONValue.parse("""
+        [{"toolID":"tool-1","name":"Fix Printer","type":"script","notes":"Clear queue","targetOperatingSystem":"Windows"}]
+        """)
+        let items = ToolboxItem.parseList(json)
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].toolID, "tool-1")
+        XCTAssertEqual(items[0].name, "Fix Printer")
+        XCTAssertEqual(SHMsg.commandRunToolboxItem, -1061158811)
+        XCTAssertEqual(SHMsg.commandRunToolboxItemStatus, -1061158810)
+
+        let payload = SessionMessages.asyncCommand(conv: "7", command: [
+            "type": SHMsg.commandRunToolboxItem,
+            "toolID": items[0].toolID,
+            "name": items[0].name
+        ])
+        let encoded = try encodedSession(subplane: 4, payload: payload)
+        XCTAssertEqual(encoded["payload"]["payload"]["type"].int, 524288)
+        XCTAssertEqual(encoded["payload"]["payload"]["command"]["type"].int, -1061158811)
+        XCTAssertEqual(encoded["payload"]["payload"]["command"]["toolID"].string, "tool-1")
+        XCTAssertEqual(encoded["payload"]["payload"]["conv"].string, "7")
+    }
+
+    func testInSessionMenuCanFilterNestedMachineGroups() {
+        let machines = [
+            RemoteMachine(machineID: "SG_1", name: "Desk", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["CWDL - CWDL CPAs / Servers"], hostname: "desk", wanIP: ""),
+            RemoteMachine(machineID: "SG_2", name: "Laptop", online: false, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["CWDL - CWDL CPAs"], hostname: "lap", wanIP: "")
+        ]
+        let filtered = MachineGrouping.filteredMachines(machines, search: "Servers", onlineOnly: false)
+        XCTAssertEqual(filtered.map(\.machineID), ["SG_1"])
+        let tree = MachineGrouping.tree(from: machines)
+        XCTAssertEqual(tree.first?.name, "CWDL - CWDL CPAs")
+        XCTAssertEqual(tree.first?.children.first?.name, "Servers")
+    }
+
     private func encodedSession(subplane: Int, payload: [String: Any]) throws -> JSONValue {
         let wrapped = PlaneMultiplexer.wrapSession(subplane: subplane, payload: payload)
         return try JSONValue.parse(JSONDict.encode(wrapped))

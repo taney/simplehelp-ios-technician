@@ -17,18 +17,7 @@ struct NativeSessionView: View {
         }
         .onAppear {
             DiagnosticsLog.shared.log("session", "Presenting session for \(launch.title) target=\(launch.targetID)")
-            let session = SessionClient(
-                launch: launch,
-                settings: model.settings,
-                auth: model.authClient,
-                urlSession: model.urlSession,
-                keychain: model.keychain
-            )
-            sessionHolder.session = session
-            session.connect()
-        }
-        .onDisappear {
-            sessionHolder.session?.disconnect()
+            sessionHolder.session = model.sessionClient(for: launch)
         }
     }
 
@@ -62,6 +51,11 @@ struct SessionHostView: View {
     @State private var machinePassword = ""
     @State private var rememberMachinePassword = true
     @State private var lastInteraction = Date()
+    @State private var splitRatio: CGFloat = 0.58
+    @State private var splitDragStart: CGFloat?
+    @State private var showMainMenu = false
+    @State private var fitMode = true
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         GeometryReader { proxy in
@@ -98,13 +92,24 @@ struct SessionHostView: View {
                 .presentationBackground(Color(red: 0.09, green: 0.11, blue: 0.15))
                 .preferredColorScheme(.dark)
         }
+        .sheet(isPresented: $showMainMenu) {
+            SessionMainMenuView(session: session)
+                .environment(model)
+                .presentationBackground(Color(red: 0.09, green: 0.11, blue: 0.15))
+                .preferredColorScheme(.dark)
+        }
         .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
             if toolbarExpanded, Date().timeIntervalSince(lastInteraction) > 3.5 {
                 withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = false }
             }
         }
         .onChange(of: session.isTerminated) { _, terminated in
-            if terminated { dismiss() }
+            if terminated {
+                if let local = model.localSessions.first(where: { $0.targetID == session.launch.targetID }) {
+                    model.endLocalSession(local)
+                }
+                dismiss()
+            }
         }
     }
 
@@ -112,18 +117,13 @@ struct SessionHostView: View {
     private func sessionContent(size: CGSize, wide: Bool, chromeExclusion: CGRect) -> some View {
         switch session.layoutMode {
         case .split:
-            if wide {
-                HStack(spacing: 0) {
-                    canvasStack(chromeExclusion: chromeExclusion)
-                    NativeTerminalView(session: session, terminal: session.terminal, compact: true)
-                        .frame(width: size.width * 0.42)
-                }
-            } else {
-                VStack(spacing: 0) {
-                    canvasStack(chromeExclusion: chromeExclusion)
-                    NativeTerminalView(session: session, terminal: session.terminal, compact: true)
-                        .frame(height: size.height * 0.42)
-                }
+            let widths = SessionChrome.splitWidths(total: size.width, ratio: splitRatio)
+            HStack(spacing: 0) {
+                canvasStack(chromeExclusion: chromeExclusion)
+                    .frame(width: widths.desktop)
+                splitDivider(totalWidth: size.width)
+                NativeTerminalView(session: session, terminal: session.terminal, compact: true)
+                    .frame(width: widths.terminal)
             }
         case .terminal:
             NativeTerminalView(session: session, terminal: session.terminal)
@@ -152,17 +152,30 @@ struct SessionHostView: View {
         if toolbarExpanded {
             floatingPill(wide: wide, width: width)
         } else {
-            Button {
-                bumpHUD()
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.body.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
+            HStack(spacing: 8) {
+                Button {
+                    showMainMenu = true
+                } label: {
+                    Label("Menu", systemImage: "line.3.horizontal")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open main menu")
+                Button {
+                    bumpHUD()
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.body.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Show session toolbar")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Show session toolbar")
         }
     }
 
@@ -178,8 +191,20 @@ struct SessionHostView: View {
                         session.sendCAD()
                         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
                     }
-                    pillButton("Fit", "arrow.up.left.and.arrow.down.right") { fitToken += 1 }
-                    pillButton("1:1", "1.magnifyingglass") { oneToOneToken += 1 }
+                    pillButton("Menu", "line.3.horizontal") { showMainMenu = true }
+                    pillButton(fitMode ? "Fit" : "Zoom", fitMode ? "arrow.up.left.and.arrow.down.right" : "plus.magnifyingglass") {
+                        if fitMode {
+                            oneToOneToken += 1
+                            fitMode = false
+                        } else {
+                            fitToken += 1
+                            fitMode = true
+                        }
+                    }
+                    pillButton("1:1", "1.magnifyingglass") {
+                        oneToOneToken += 1
+                        fitMode = false
+                    }
                     pillButton(session.layoutMode == .terminal ? "Desktop" : "Terminal", "terminal") {
                         if session.layoutMode == .terminal {
                             session.showDesktop()
@@ -220,8 +245,16 @@ struct SessionHostView: View {
                             }
                         }
                         Button("Diagnostics") { showDiagnostics = true }
+                        Button("Main Menu") { showMainMenu = true }
+                        Button("Return to Console") {
+                            model.closeSessionUI()
+                        }
                         Button("Disconnect", role: .destructive) {
-                            session.endSession()
+                            if let local = model.localSessions.first(where: { $0.targetID == session.launch.targetID }) {
+                                model.endLocalSession(local)
+                            } else {
+                                session.endSession()
+                            }
                             dismiss()
                         }
                     } label: {
@@ -365,7 +398,11 @@ struct SessionHostView: View {
                         .buttonStyle(.borderedProminent)
                 }
                 Button("Close") {
-                    session.endSession()
+                    if let local = model.localSessions.first(where: { $0.targetID == session.launch.targetID }) {
+                        model.endLocalSession(local)
+                    } else {
+                        session.endSession()
+                    }
                     dismiss()
                 }
                 .buttonStyle(.bordered)
@@ -428,6 +465,32 @@ struct SessionHostView: View {
             .buttonStyle(.borderedProminent)
             .tint(on ? Color.accentColor : Color.gray.opacity(0.4))
             .controlSize(.small)
+    }
+
+    private func splitDivider(totalWidth: CGFloat) -> some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.18))
+            .frame(width: 10)
+            .overlay {
+                Capsule()
+                    .fill(Color.white.opacity(0.7))
+                    .frame(width: 3, height: 42)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { value in
+                        if splitDragStart == nil { splitDragStart = splitRatio }
+                        let start = splitDragStart ?? splitRatio
+                        let next = (totalWidth * start + value.translation.width) / max(totalWidth, 1)
+                        splitRatio = SessionChrome.clampSplitRatio(next)
+                    }
+                    .onEnded { _ in
+                        splitDragStart = nil
+                        session.resizeTerminal(rows: session.terminal.rows, cols: session.terminal.cols)
+                    }
+            )
+            .accessibilityLabel("Resize desktop and terminal")
     }
 
     private func bumpHUD() {
