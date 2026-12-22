@@ -17,6 +17,11 @@ jobs:
   build:
     runs-on: xcode-27
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      build: ${{ steps.package.outputs.build }}
+      unsigned_ipa: ${{ steps.package.outputs.unsigned_ipa }}
+      signed_ipa: ${{ steps.signed.outputs.signed_ipa }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -103,6 +108,7 @@ jobs:
             build
 
       - name: Package unsigned IPA
+        id: package
         run: |
           set -euo pipefail
           APP_PATH="$(find DerivedData/Build/Products -name 'SimpleHelpTech.app' -type d | head -n 1)"
@@ -119,6 +125,9 @@ jobs:
           cp -R "${APP_PATH}" Payload/SimpleHelpTech.app
           zip -qry "${IPA_NAME}" Payload
           echo "IPA_NAME=${IPA_NAME}" >> "${GITHUB_ENV}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "build=${BUILD}" >> "${GITHUB_OUTPUT}"
+          echo "unsigned_ipa=${IPA_NAME}" >> "${GITHUB_OUTPUT}"
           ls -lh "${IPA_NAME}"
 
       - name: Upload unsigned IPA
@@ -143,6 +152,7 @@ jobs:
           fi
 
       - name: Build signed IPA
+        id: signed
         if: steps.signing.outputs.enabled == 'true'
         env:
           IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
@@ -209,6 +219,7 @@ jobs:
           mkdir -p PayloadSigned/Payload
           cp -R "${APP_PATH}" PayloadSigned/Payload/SimpleHelpTech.app
           (cd PayloadSigned && zip -qry "../${IPA_NAME}" Payload)
+          echo "signed_ipa=${IPA_NAME}" >> "${GITHUB_OUTPUT}"
           ls -lh "${IPA_NAME}"
 
       - name: Upload signed IPA
@@ -220,9 +231,11 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - name: Download unsigned IPA
         uses: actions/download-artifact@v4
@@ -235,13 +248,41 @@ jobs:
         with:
           name: SimpleHelpTech-signed-ipa
 
+      - name: Write release notes
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          BUILD: ${{ needs.build.outputs.build }}
+          UNSIGNED_IPA: ${{ needs.build.outputs.unsigned_ipa }}
+          SIGNED_IPA: ${{ needs.build.outputs.signed_ipa }}
+        run: |
+          set -euo pipefail
+          {
+            echo "SimpleHelp Technician ${VERSION} build ${BUILD}"
+            echo
+            echo "- Version: \`${VERSION}\`"
+            echo "- Build: \`${BUILD}\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Unsigned IPA: \`${UNSIGNED_IPA}\`"
+            if [ -n "${SIGNED_IPA}" ]; then
+              echo "- Signed IPA: \`${SIGNED_IPA}\`"
+            fi
+            echo
+            echo "Download the \`.ipa\` asset directly. No zip wrapper is attached."
+          } > release-notes.md
+          cat release-notes.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ needs.build.outputs.version }}-b${{ needs.build.outputs.build }}
+          name: SimpleHelp Technician v${{ needs.build.outputs.version }} (build ${{ needs.build.outputs.build }})
+          body_path: release-notes.md
           files: |
             SimpleHelpTech-v*-unsigned.ipa
             SimpleHelpTech-v*-signed.ipa
           fail_on_unmatched_files: false
-          generate_release_notes: true
+          prerelease: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
+          make_latest: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+          target_commitish: ${{ github.sha }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
