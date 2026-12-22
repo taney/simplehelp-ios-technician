@@ -1,0 +1,312 @@
+name: Fallback Xcode 27.1 build
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+    secrets:
+      XCODES_USERNAME:
+        required: false
+      XCODES_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_PASSWORD:
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Report runner
+        run: |
+          set -euo pipefail
+          echo "Requested runner label: ${{ inputs.runner }}"
+          echo "Runner name: ${RUNNER_NAME:-unknown}"
+          echo "Image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          sw_vers
+          uname -m
+          df -h /
+          echo "Installed Xcode apps:"
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+
+      - name: Select or install Xcode 27.1
+        id: xcode
+        env:
+          XCODES_USERNAME: ${{ secrets.XCODES_USERNAME || secrets.APPLE_ID }}
+          XCODES_PASSWORD: ${{ secrets.XCODES_PASSWORD || secrets.APPLE_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import platform, sys
+          version = platform.mac_ver()[0]
+          parts = [int(p) for p in version.split(".")[:2]]
+          while len(parts) < 2:
+              parts.append(0)
+          print(f"macOS {version}")
+          if tuple(parts) < (26, 6):
+              print(
+                  "Xcode 27.1 requires macOS 26.6 or later. "
+                  f"This runner is macOS {version}, so the build cannot continue."
+              )
+              sys.exit(1)
+          PY
+
+          find_xcode_271() {
+            local app version
+            for app in /Applications/Xcode*.app; do
+              [ -d "${app}" ] || continue
+              version="$("${app}/Contents/Developer/usr/bin/xcodebuild" -version 2>/dev/null | awk '/^Xcode / { print $2; exit }' || true)"
+              if [ "${version}" = "27.1" ]; then
+                echo "${app}"
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          echo "Checking /Applications for Xcode 27.1"
+          if XCODE_APP="$(find_xcode_271)"; then
+            echo "Found preinstalled Xcode 27.1 at ${XCODE_APP}"
+            echo "obtained=preinstalled ${XCODE_APP}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Xcode 27.1 is not in /Applications. Refusing to use any older Xcode."
+            echo "Freeing disk space by removing other Xcode installs before downloading 27.1."
+            df -h /
+            for app in /Applications/Xcode*.app; do
+              [ -d "${app}" ] || continue
+              echo "Removing ${app}"
+              sudo rm -rf "${app}"
+            done
+            df -h /
+
+            if ! command -v xcodes >/dev/null 2>&1; then
+              echo "xcodes is not installed; installing it with Homebrew."
+              brew install xcodesorg/made/xcodes
+            fi
+            xcodes version || true
+
+            install_ok=0
+            echo "Trying xcodes with the Xcode Releases data source (no Apple ID)."
+            if xcodes install 27.1 --experimental-unxip --data-source xcodeReleases --no-color; then
+              install_ok=1
+              echo "obtained=xcodes-xcodeReleases" >> "${GITHUB_OUTPUT}"
+            else
+              echo "Unauthenticated xcodes install did not succeed."
+            fi
+
+            if [ "${install_ok}" -eq 0 ] && [ -n "${XCODES_USERNAME}" ] && [ -n "${XCODES_PASSWORD}" ]; then
+              echo "Retrying xcodes with the configured Apple ID secrets."
+              if xcodes install 27.1 --experimental-unxip --data-source apple --no-color; then
+                install_ok=1
+                echo "obtained=xcodes-apple-id" >> "${GITHUB_OUTPUT}"
+              fi
+            fi
+
+            if [ "${install_ok}" -eq 0 ]; then
+              echo "Trying a direct download of Xcode_27.1.xip."
+              XIP_PATH="${RUNNER_TEMP}/Xcode_27.1.xip"
+              HTTP_CODE="$(curl -L --fail --retry 2 -o "${XIP_PATH}" -w '%{http_code}' \
+                "https://download.developer.apple.com/Developer_Tools/Xcode_27.1/Xcode_27.1.xip" || true)"
+              FILE_TYPE="$(file -b "${XIP_PATH}" 2>/dev/null || true)"
+              echo "Download HTTP status: ${HTTP_CODE:-none}"
+              echo "Downloaded file type: ${FILE_TYPE:-missing}"
+              if [ -f "${XIP_PATH}" ] && echo "${FILE_TYPE}" | grep -qiE 'xar|xip|archive'; then
+                xcodes install 27.1 --path "${XIP_PATH}" --experimental-unxip --no-color
+                install_ok=1
+                echo "obtained=Xcode_27.1.xip" >> "${GITHUB_OUTPUT}"
+              else
+                rm -f "${XIP_PATH}"
+                if [ -z "${XCODES_USERNAME}" ] || [ -z "${XCODES_PASSWORD}" ]; then
+                  echo "BLOCKER: Xcode 27.1 is not installed, and installing it needs Apple download authorization."
+                  echo "Apple ID credentials are not available in repository secrets XCODES_USERNAME/XCODES_PASSWORD or APPLE_ID/APPLE_PASSWORD."
+                  echo "The unauthenticated Xcode_27.1.xip download was rejected, and the workflow will not fall back to an older Xcode or SDK."
+                  exit 1
+                fi
+                echo "BLOCKER: Xcode 27.1 could not be installed even with the configured Apple ID secrets."
+                exit 1
+              fi
+            fi
+
+            if ! XCODE_APP="$(find_xcode_271)"; then
+              echo "BLOCKER: the install finished, but Xcode 27.1 is still not present in /Applications."
+              ls -d /Applications/Xcode*.app 2>/dev/null || true
+              exit 1
+            fi
+          fi
+
+          sudo xcode-select -s "${XCODE_APP}"
+          sudo xcodebuild -runFirstLaunch
+          echo "Selected $(xcode-select -p)"
+          xcodebuild -version
+          XCODE_VERSION="$(xcodebuild -version | awk '/^Xcode / { print $2; exit }')"
+          if [ "${XCODE_VERSION}" != "27.1" ]; then
+            echo "Expected Xcode 27.1, got ${XCODE_VERSION}. Refusing to continue."
+            exit 1
+          fi
+
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iphoneos SDK ${SDK_VERSION}"
+          case "${SDK_VERSION}" in
+            27.1*) ;;
+            *)
+              echo "Expected iphoneos27.1 SDK, got ${SDK_VERSION}. Refusing to use an older SDK."
+              exit 1
+              ;;
+          esac
+
+          echo "Ensuring the iOS 27.1 platform and simulator runtime are present."
+          xcodebuild -showsdks
+          if ! xcrun simctl list runtimes | grep -q "iOS 27.1"; then
+            echo "iOS 27.1 simulator runtime is missing; downloading the iOS platform."
+            xcodebuild -downloadPlatform iOS
+          fi
+          xcrun simctl list runtimes
+          if ! xcrun simctl list runtimes | grep -q "iOS 27.1"; then
+            echo "BLOCKER: the iOS 27.1 simulator runtime is still missing after the platform download."
+            exit 1
+          fi
+          SIM_SDK="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          echo "iphonesimulator SDK ${SIM_SDK}"
+          case "${SIM_SDK}" in
+            27.1*) ;;
+            *)
+              echo "Expected iphonesimulator27.1 SDK, got ${SIM_SDK}."
+              exit 1
+              ;;
+          esac
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Stamp build number
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          path = Path("project.yml")
+          text = path.read_text()
+          if 'MARKETING_VERSION: "2.1.1"' not in text:
+              raise SystemExit("MARKETING_VERSION is not 2.1.1")
+          old = 'CURRENT_PROJECT_VERSION: "2"'
+          new = f'CURRENT_PROJECT_VERSION: "{os.environ["GITHUB_RUN_NUMBER"]}"'
+          if old not in text:
+              raise SystemExit("CURRENT_PROJECT_VERSION stamp target not found")
+          path.write_text(text.replace(old, new, 1))
+          print(new)
+          PY
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Run unit tests
+        run: |
+          set -euo pipefail
+          SIM_ID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')"
+          if [ -z "${SIM_ID}" ]; then
+            echo "No available iPhone simulator"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          xcodebuild \
+            -project SimpleHelpTech.xcodeproj \
+            -scheme SimpleHelpTech \
+            -destination "id=${SIM_ID}" \
+            -derivedDataPath DerivedDataTests \
+            test
+
+      - name: Build unsigned Release app
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project SimpleHelpTech.xcodeproj \
+            -scheme SimpleHelpTech \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            ONLY_ACTIVE_ARCH=NO \
+            build
+
+      - name: Package unsigned IPA
+        id: package
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find DerivedData/Build/Products -name 'SimpleHelpTech.app' -type d | head -n 1)"
+          if [ -z "${APP_PATH}" ]; then
+            echo "SimpleHelpTech.app was not produced"
+            find DerivedData/Build/Products -maxdepth 4 -print
+            exit 1
+          fi
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "${APP_PATH}/Info.plist")"
+          BUILD="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "${APP_PATH}/Info.plist")"
+          if [ "${VERSION}" != "2.1.1" ]; then
+            echo "Expected marketing version 2.1.1, got ${VERSION}"
+            exit 1
+          fi
+          IPA_NAME="SimpleHelpTech-v${VERSION}-b${BUILD}-unsigned.ipa"
+          rm -rf Payload "${IPA_NAME}"
+          mkdir -p Payload
+          cp -R "${APP_PATH}" Payload/SimpleHelpTech.app
+          zip -qry "${IPA_NAME}" Payload
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "build=${BUILD}" >> "${GITHUB_OUTPUT}"
+          echo "unsigned_ipa=${IPA_NAME}" >> "${GITHUB_OUTPUT}"
+          ls -lh "${IPA_NAME}"
+
+      - name: Publish test pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.package.outputs.version }}
+          BUILD: ${{ steps.package.outputs.build }}
+          UNSIGNED_IPA: ${{ steps.package.outputs.unsigned_ipa }}
+          XCODE_SOURCE: ${{ steps.xcode.outputs.obtained }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}-b${BUILD}-test"
+          NOTES="${RUNNER_TEMP}/release-notes.md"
+          {
+            echo "SimpleHelp Technician ${VERSION} fallback test build ${BUILD}"
+            echo
+            echo "- Version: \`${VERSION}\`"
+            echo "- Build: \`${BUILD}\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Runner label: \`${{ inputs.runner }}\`"
+            echo "- Runner name: \`${RUNNER_NAME:-unknown}\`"
+            echo "- Xcode: 27.1 (${XCODE_SOURCE})"
+            echo "- Unsigned IPA: \`${UNSIGNED_IPA}\`"
+            echo
+            echo "Download the \`.ipa\` asset directly. No zip wrapper is attached."
+          } > "${NOTES}"
+          cat "${NOTES}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${UNSIGNED_IPA}" --clobber
+            gh release edit "${TAG}" --notes-file "${NOTES}" --prerelease
+          else
+            gh release create "${TAG}" "${UNSIGNED_IPA}" \
+              --title "SimpleHelp Technician v${VERSION} test (build ${BUILD})" \
+              --notes-file "${NOTES}" \
+              --prerelease \
+              --target "${GITHUB_SHA}"
+          fi
+          echo "Published https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          echo "IPA https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${UNSIGNED_IPA}"
