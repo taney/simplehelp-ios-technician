@@ -146,7 +146,7 @@ enum MachineGrouping {
         inGroup group: String,
         search: String
     ) -> [RemoteMachine] {
-        machines(machines, group: group, subgroup: allSubgroups, search: search)
+        Self.machines(machines, group: group, subgroup: allSubgroups, search: search)
     }
 
     static func machines(
