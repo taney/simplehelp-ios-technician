@@ -82,67 +82,66 @@ final class ANSITerminal: ObservableObject {
     }
 
     private func parse() {
-        var index = pending.startIndex
-        while index < pending.endIndex {
-            let ch = pending[index]
-            if ch == "\u{1B}" {
-                if pending[index...].count == 1 { break }
-                if let consumed = consumeEscape(from: index) {
+        let scalars = Array(pending.unicodeScalars)
+        var index = 0
+        while index < scalars.count {
+            if scalars[index].value == 0x1B {
+                if index + 1 >= scalars.count { break }
+                if let consumed = consumeEscape(scalars, from: index) {
                     index = consumed
                     continue
                 } else {
                     break
                 }
             }
-            apply(ch)
-            index = pending.index(after: index)
+            apply(scalars[index])
+            index += 1
         }
-        pending = String(pending[index...])
+        pending = String(String.UnicodeScalarView(scalars[index...]))
     }
 
-    private func consumeEscape(from start: String.Index) -> String.Index? {
-        let next = pending.index(after: start)
-        guard next < pending.endIndex else { return nil }
-        let marker = pending[next]
+    private func consumeEscape(_ scalars: [Unicode.Scalar], from start: Int) -> Int? {
+        let next = start + 1
+        guard next < scalars.count else { return nil }
+        let marker = scalars[next]
         if marker == "[" {
-            return consumeCSI(from: pending.index(after: next))
+            return consumeCSI(scalars, from: next + 1)
         }
         if marker == "]" {
-            return consumeOSC(from: pending.index(after: next))
+            return consumeOSC(scalars, from: next + 1)
         }
-        return pending.index(after: next)
+        return next + 1
     }
 
-    private func consumeCSI(from start: String.Index) -> String.Index? {
+    private func consumeCSI(_ scalars: [Unicode.Scalar], from start: Int) -> Int? {
         var cursor = start
         var params = ""
-        while cursor < pending.endIndex {
-            let ch = pending[cursor]
+        while cursor < scalars.count {
+            let ch = Character(scalars[cursor])
             if ch.isLetter || ch == "@" {
                 applyCSI(params: params, command: ch)
-                return pending.index(after: cursor)
+                return cursor + 1
             }
             params.append(ch)
-            cursor = pending.index(after: cursor)
+            cursor += 1
         }
         return nil
     }
 
-    private func consumeOSC(from start: String.Index) -> String.Index? {
+    private func consumeOSC(_ scalars: [Unicode.Scalar], from start: Int) -> Int? {
         var cursor = start
-        while cursor < pending.endIndex {
-            let ch = pending[cursor]
-            if ch == "\u{07}" {
-                return pending.index(after: cursor)
+        while cursor < scalars.count {
+            if scalars[cursor].value == 0x07 {
+                return cursor + 1
             }
-            if ch == "\u{1B}" {
-                let next = pending.index(after: cursor)
-                guard next < pending.endIndex else { return nil }
-                if pending[next] == "\\" {
-                    return pending.index(after: next)
+            if scalars[cursor].value == 0x1B {
+                let next = cursor + 1
+                guard next < scalars.count else { return nil }
+                if scalars[next] == "\\" {
+                    return next + 1
                 }
             }
-            cursor = pending.index(after: cursor)
+            cursor += 1
         }
         return nil
     }
@@ -226,16 +225,16 @@ final class ANSITerminal: ObservableObject {
         }
     }
 
-    private func apply(_ ch: Character) {
-        switch ch {
-        case "\r":
+    private func apply(_ scalar: Unicode.Scalar) {
+        switch scalar.value {
+        case 0x0D:
             cursorCol = 0
-        case "\n":
+        case 0x0A:
             cursorRow += 1
             if cursorRow >= rows { scroll() }
-        case "\u{08}":
+        case 0x08:
             cursorCol = max(0, cursorCol - 1)
-        case "\t":
+        case 0x09:
             cursorCol = min(cols - 1, ((cursorCol / 8) + 1) * 8)
         default:
             if cursorCol >= cols {
@@ -243,7 +242,7 @@ final class ANSITerminal: ObservableObject {
                 cursorRow += 1
                 if cursorRow >= rows { scroll() }
             }
-            grid[cursorRow][cursorCol] = TerminalCell(character: ch, foreground: currentFG, background: currentBG)
+            grid[cursorRow][cursorCol] = TerminalCell(character: Character(scalar), foreground: currentFG, background: currentBG)
             cursorCol += 1
         }
     }
