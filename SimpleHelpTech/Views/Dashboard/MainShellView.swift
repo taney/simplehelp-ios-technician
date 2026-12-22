@@ -2,7 +2,7 @@ import SwiftUI
 
 struct MainShellView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var section: AppSection = .machines
+    @State private var section: AppSection? = .machines
     @State private var selectedMachine: Machine?
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
@@ -15,7 +15,10 @@ struct MainShellView: View {
     }
 
     private var compactTabs: some View {
-        TabView(selection: $section) {
+        TabView(selection: Binding(
+            get: { section ?? .machines },
+            set: { section = $0 }
+        )) {
             ForEach(AppSection.allCases) { item in
                 NavigationStack {
                     sectionView(item)
@@ -30,18 +33,20 @@ struct MainShellView: View {
 
     private var splitLayout: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            List(AppSection.allCases, selection: $section) { item in
-                Label(item.title, systemImage: item.systemImage)
-                    .tag(item)
+            List(selection: $section) {
+                ForEach(AppSection.allCases) { item in
+                    Label(item.title, systemImage: item.systemImage)
+                        .tag(item)
+                }
             }
             .navigationTitle("SimpleHelp")
         } content: {
             NavigationStack {
-                sectionView(section)
+                sectionView(section ?? .machines)
             }
         } detail: {
             NavigationStack {
-                if section == .machines, let selectedMachine {
+                if (section ?? .machines) == .machines, let selectedMachine {
                     MachineDetailView(machine: selectedMachine)
                 } else {
                     EmptyStateView(
