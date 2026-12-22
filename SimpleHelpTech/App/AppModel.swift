@@ -222,7 +222,11 @@ final class AppModel {
 
     func reloadToolbox() async {
         let username = console.user?.username ?? keychain.readCredentials()?.username ?? ""
-        await toolbox.reload(username: username, uniqueID: console.user?.uniqueID)
+        await toolbox.reload(
+            username: username,
+            uniqueID: console.user?.uniqueID,
+            token: keychain.readIntegrationAPIToken() ?? ""
+        )
     }
 
     var hasIntegrationAPIToken: Bool {
@@ -243,7 +247,8 @@ final class AppModel {
             machineID: machineID,
             username: username,
             uniqueID: console.user?.uniqueID,
-            session: liveSessions[machineID]
+            session: liveSessions[machineID],
+            token: keychain.readIntegrationAPIToken() ?? ""
         )
     }
 

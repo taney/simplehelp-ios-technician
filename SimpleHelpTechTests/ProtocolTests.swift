@@ -1119,6 +1119,58 @@ final class TypedInputAndVaultTests: XCTestCase {
     }
 }
 
+final class ToolboxAPIAndGroupFilterTests: XCTestCase {
+    func testToolboxListRequestUsesAPIv1AndBearerToken() throws {
+        let server = URL(string: "https://hpconnect.me")!
+        let request = try ToolboxAPI.request(
+            server: server,
+            path: ToolboxAPI.listPath,
+            token: "server-token",
+            body: ["username": "taney"]
+        )
+        XCTAssertEqual(request.url?.absoluteString, "https://hpconnect.me/api/v1/tools/list")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer server-token")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertEqual(ToolboxAPI.runPath, "/api/v1/tools/run")
+        XCTAssertEqual(ToolboxAPI.statusPath, "/api/v1/tools/run/status")
+        XCTAssertEqual(ToolboxAPI.outputPath, "/api/v1/tools/run/output")
+
+        let wrapped = try JSONValue.parse("""
+        {"tools":[{"toolID":"t1","name":"Fix Printer","folder":"Helpdesk","description":"Clear queue","targetOperatingSystems":["Windows"],"parameters":[{"name":"queue"}]}]}
+        """)
+        let items = ToolboxItem.parseList(wrapped)
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].toolID, "t1")
+        XCTAssertEqual(items[0].folder, "Helpdesk")
+        XCTAssertEqual(items[0].notes, "Clear queue")
+        XCTAssertEqual(items[0].targetOperatingSystem, "Windows")
+        XCTAssertEqual(items[0].parameters, "queue")
+    }
+
+    func testToolboxTargetMachinesFilterByNestedGroupAndPreferOnline() {
+        let machines = [
+            RemoteMachine(machineID: "SG_1", name: "Desk", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["CWDL - CWDL CPAs / Servers"], hostname: "desk", wanIP: ""),
+            RemoteMachine(machineID: "SG_2", name: "Laptop", online: false, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["CWDL - CWDL CPAs"], hostname: "lap", wanIP: ""),
+            RemoteMachine(machineID: "SG_3", name: "Other", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Other"], hostname: "other", wanIP: "")
+        ]
+        let options = MachineGrouping.groupFilterOptions(from: machines)
+        XCTAssertEqual(options.first, "All Groups")
+        XCTAssertTrue(options.contains("CWDL - CWDL CPAs"))
+        XCTAssertTrue(options.contains("CWDL - CWDL CPAs / Servers"))
+
+        let servers = MachineGrouping.machines(machines, inGroup: "CWDL - CWDL CPAs / Servers", search: "")
+        XCTAssertEqual(servers.map(\.machineID), ["SG_1"])
+
+        let parent = MachineGrouping.machines(machines, inGroup: "CWDL - CWDL CPAs", search: "")
+        XCTAssertEqual(parent.map(\.machineID), ["SG_1", "SG_2"])
+        XCTAssertTrue(parent[0].online)
+
+        let searched = MachineGrouping.machines(machines, inGroup: "All Groups", search: "Other")
+        XCTAssertEqual(searched.map(\.machineID), ["SG_3"])
+    }
+}
+
 final class BrandingAssetTests: XCTestCase {
     func testHeartPressedSquareLogoIsBundled() {
         let image = UIImage(named: "HeartPressedSquareLogo")

@@ -100,6 +100,25 @@ enum MachineGrouping {
         pathComponents(machine).joined(separator: " / ")
     }
 
+    static func groupFilterOptions(from machines: [RemoteMachine]) -> [String] {
+        let paths = allPaths(in: tree(from: machines)).filter { !$0.isEmpty }
+        return ["All Groups"] + paths
+    }
+
+    static func machines(
+        _ machines: [RemoteMachine],
+        inGroup group: String,
+        search: String
+    ) -> [RemoteMachine] {
+        let selected = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scoped = machines.filter { machine in
+            if selected.isEmpty || selected == "All Groups" { return true }
+            let path = normalizedPath(machine)
+            return path == selected || path.hasPrefix(selected + " / ")
+        }
+        return filteredMachines(scoped, search: search, onlineOnly: false)
+    }
+
     static func tree(from machines: [RemoteMachine]) -> [MachineGroupNode] {
         var roots: [String: MutableNode] = [:]
         var ungrouped: [RemoteMachine] = []

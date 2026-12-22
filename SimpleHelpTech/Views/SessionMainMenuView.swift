@@ -154,34 +154,74 @@ struct ToolboxBrowserView: View {
     @Environment(AppModel.self) private var model
     var machineID: String?
     @State private var selectedMachineID: String = ""
+    @State private var machineSearch = ""
+    @State private var showSettings = false
+    @AppStorage("toolbox.selectedGroup") private var selectedGroup = "All Groups"
 
     var body: some View {
         let _ = model.consoleTick
         List {
             if machineID == nil {
-                Section("Run on machine") {
+                Section("Target") {
+                    Picker("Group", selection: $selectedGroup) {
+                        ForEach(groupOptions, id: \.self) { group in
+                            Text(group).tag(group)
+                        }
+                    }
+                    TextField("Search machines", text: $machineSearch)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                     Picker("Machine", selection: $selectedMachineID) {
                         Text("Choose a machine").tag("")
-                        ForEach(model.console.machines.filter(\.online)) { machine in
-                            Text(machine.displayName).tag(machine.machineID)
+                        ForEach(filteredTargetMachines) { machine in
+                            HStack {
+                                Circle()
+                                    .fill(machine.online ? Color.green : Color.secondary)
+                                    .frame(width: 8, height: 8)
+                                Text(machine.displayName)
+                                Spacer()
+                                Text(machine.online ? "Online" : "Offline")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .tag(machine.machineID)
                         }
                     }
                 }
             }
-            Section {
-                Text(model.toolbox.status)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.75))
-                if let run = model.toolbox.lastRun {
-                    Text(run.status).foregroundStyle(.white)
-                    if !run.output.isEmpty {
-                        Text(run.output)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.85))
+            if !model.hasIntegrationAPIToken {
+                Section {
+                    Text("Add an Integration API token in Settings to load and run Toolbox items.")
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.85))
+                    Button("Open Settings") { showSettings = true }
+                }
+            } else {
+                Section {
+                    Text(model.toolbox.status)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.75))
+                    if let run = model.toolbox.lastRun {
+                        Text(run.status).foregroundStyle(.white)
+                        if !run.output.isEmpty {
+                            Text(run.output)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
                     }
                 }
             }
             Section("Tools") {
+                if model.toolbox.items.isEmpty && !model.toolbox.isLoading {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("No tools loaded", systemImage: "wrench.and.screwdriver")
+                            .foregroundStyle(.white)
+                        Text(model.toolbox.status)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                    .padding(.vertical, 6)
+                }
                 ForEach(model.toolbox.items) { item in
                     Button {
                         let target = machineID ?? selectedMachineID
@@ -190,7 +230,7 @@ struct ToolboxBrowserView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.name).foregroundStyle(.white)
-                            Text([item.type, item.targetOperatingSystem, item.notes].filter { !$0.isEmpty }.joined(separator: " · "))
+                            Text([item.folder, item.type, item.targetOperatingSystem, item.notes, item.parameters].filter { !$0.isEmpty }.joined(separator: " · "))
                                 .font(.caption)
                                 .foregroundStyle(.white.opacity(0.7))
                         }
@@ -203,11 +243,40 @@ struct ToolboxBrowserView: View {
         .background(Color(red: 0.09, green: 0.11, blue: 0.15))
         .navigationTitle("Toolbox")
         .refreshable { await model.reloadToolbox() }
-        .task { await model.reloadToolbox() }
-        .overlay {
-            if model.toolbox.items.isEmpty && !model.toolbox.isLoading {
-                ContentUnavailableView("No tools loaded", systemImage: "wrench.and.screwdriver", description: Text(model.toolbox.status))
-            }
+        .task {
+            syncSelectedMachine()
+            await model.reloadToolbox()
         }
+        .onChange(of: selectedGroup) { _, _ in
+            syncSelectedMachine()
+        }
+        .sheet(isPresented: $showSettings) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { showSettings = false }
+                        }
+                    }
+            }
+            .environment(model)
+        }
+    }
+
+    private var groupOptions: [String] {
+        let options = MachineGrouping.groupFilterOptions(from: model.console.machines)
+        return options.contains(selectedGroup) ? options : options + [selectedGroup]
+    }
+
+    private var filteredTargetMachines: [RemoteMachine] {
+        MachineGrouping.machines(model.console.machines, inGroup: selectedGroup, search: machineSearch)
+    }
+
+    private func syncSelectedMachine() {
+        if !selectedMachineID.isEmpty,
+           filteredTargetMachines.contains(where: { $0.machineID == selectedMachineID }) {
+            return
+        }
+        selectedMachineID = filteredTargetMachines.first(where: \.online)?.machineID ?? ""
     }
 }

@@ -59,8 +59,8 @@ struct SettingsView: View {
                     }
                 }
                 Text(tokenSaved || !(model.keychain.readIntegrationAPIToken() ?? "").isEmpty
-                     ? "Token is stored in the iOS Keychain and is used only for Custom Machine Properties."
-                     : "Optional. Create a token in SimpleHelp Administration to load server machine properties.")
+                     ? "Token is stored in the iOS Keychain and is used for Toolbox and Custom Machine Properties."
+                     : "Create a token in SimpleHelp Administration to load Toolbox items and server machine properties.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
