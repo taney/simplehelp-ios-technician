@@ -9,7 +9,8 @@ struct SimpleHelpTechApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(model.settings.appearanceMode.colorScheme)
+                .tint(model.settings.colorTheme.accent)
                 .onChange(of: scenePhase) { _, phase in
                     model.handleScenePhase(phase)
                 }

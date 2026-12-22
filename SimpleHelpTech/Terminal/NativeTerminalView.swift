@@ -28,7 +28,7 @@ struct NativeTerminalView: View {
             .padding(.leading, 8)
             .padding(.trailing, 56)
             .padding(.vertical, 6)
-            .background(Color.black.opacity(0.85))
+            .background(Color(.secondarySystemBackground))
 
             GeometryReader { proxy in
                 let grid = TerminalMetrics.grid(for: proxy.size, fontSize: terminal.fontSize)

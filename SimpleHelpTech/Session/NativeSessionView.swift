@@ -33,6 +33,7 @@ struct NativeSessionView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
         .foregroundStyle(.white)
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -94,14 +95,10 @@ struct SessionHostView: View {
         }
         .sheet(isPresented: $showDiagnostics) {
             DiagnosticsView()
-                .presentationBackground(Color(red: 0.09, green: 0.11, blue: 0.15))
-                .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showMainMenu) {
             SessionMainMenuView(session: session)
                 .environment(model)
-                .presentationBackground(Color(red: 0.09, green: 0.11, blue: 0.15))
-                .preferredColorScheme(.dark)
         }
         .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
             if toolbarExpanded, Date().timeIntervalSince(lastInteraction) > 3.5 {
@@ -323,7 +320,6 @@ struct SessionHostView: View {
         VStack(spacing: 12) {
             if !session.connectionFailed {
                 ProgressView()
-                    .tint(.white)
             }
             Text(session.connectionFailed ? "Could not connect" : "Connecting to \(session.launch.title)…")
                 .font(.headline)

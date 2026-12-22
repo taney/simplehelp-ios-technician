@@ -82,16 +82,37 @@ final class ToolboxStore: ObservableObject {
     @Published var status = "Toolbox not loaded"
     @Published var lastRun: ToolboxRunResult?
     @Published var isLoading = false
+    @Published var batchRuns: [ToolboxBatchMachineRun] = []
+    @Published var batchToolName = ""
+    @Published var isBatchRunning = false
     var onChange: (() -> Void)?
 
     private let settings: SettingsStore
     private let auth: AuthClient
     private let urlSession: URLSession
+    private var currentToken = ""
+    var machineRunner: ((ToolboxItem, String, String, Int?, SessionClient?, String) async -> ToolboxMachineRunOutcome)?
 
     init(settings: SettingsStore, auth: AuthClient, urlSession: URLSession) {
         self.settings = settings
         self.auth = auth
         self.urlSession = urlSession
+    }
+
+    var batchSucceededCount: Int {
+        batchRuns.filter { $0.state == .succeeded }.count
+    }
+
+    var batchFailedCount: Int {
+        batchRuns.filter { $0.state == .failed }.count
+    }
+
+    var batchCompletedCount: Int {
+        batchRuns.filter { $0.state == .succeeded || $0.state == .failed }.count
+    }
+
+    var batchSummary: String {
+        ToolboxBatchExecutor.summary(succeeded: batchSucceededCount, total: batchRuns.count)
     }
 
     func reload(username: String, uniqueID: Int?, token: String) async {
@@ -122,18 +143,165 @@ final class ToolboxStore: ObservableObject {
 
     func run(item: ToolboxItem, machineID: String, username: String, uniqueID: Int?, session: SessionClient?, token: String) async {
         status = "Running \(item.name)…"
+        onChange?()
+        let outcome = await execute(
+            item: item,
+            machineID: machineID,
+            username: username,
+            uniqueID: uniqueID,
+            session: session,
+            token: token
+        )
+        lastRun = ToolboxRunResult(
+            runID: outcome.runID,
+            status: outcome.succeeded ? (outcome.runID.isEmpty ? "Run requested" : "Complete") : (outcome.error.isEmpty ? "Failed" : outcome.error),
+            output: outcome.detailText
+        )
+        status = lastRun?.status ?? status
+        onChange?()
+    }
+
+    func runBatch(
+        item: ToolboxItem,
+        machines: [(id: String, name: String)],
+        username: String,
+        uniqueID: Int?,
+        sessions: [String: SessionClient],
+        token: String
+    ) async {
+        guard !isBatchRunning else { return }
+        isBatchRunning = true
+        batchToolName = item.name
+        batchRuns = machines.map {
+            ToolboxBatchMachineRun(machineID: $0.id, displayName: $0.name, state: .queued)
+        }
+        status = "Running \(item.name) on \(machines.count) machines…"
+        onChange?()
+
+        await executeBatch(
+            item: item,
+            machineIDs: machines.map(\.id),
+            username: username,
+            uniqueID: uniqueID,
+            sessions: sessions,
+            token: token
+        )
+    }
+
+    func retryFailedBatch(
+        item: ToolboxItem,
+        names: [String: String],
+        username: String,
+        uniqueID: Int?,
+        sessions: [String: SessionClient],
+        token: String
+    ) async {
+        guard !isBatchRunning else { return }
+        let failed = ToolboxBatchExecutor.failedMachineIDs(in: batchRuns)
+        guard !failed.isEmpty else { return }
+        isBatchRunning = true
+        batchToolName = item.name
+        for machineID in failed {
+            if let index = batchRuns.firstIndex(where: { $0.machineID == machineID }) {
+                batchRuns[index].state = .queued
+                batchRuns[index].stdout = ""
+                batchRuns[index].stderr = ""
+                batchRuns[index].error = ""
+                batchRuns[index].runID = ""
+                if let name = names[machineID], !name.isEmpty {
+                    batchRuns[index].displayName = name
+                }
+            }
+        }
+        status = "Retrying \(item.name) on \(failed.count) machines…"
+        onChange?()
+        await executeBatch(
+            item: item,
+            machineIDs: failed,
+            username: username,
+            uniqueID: uniqueID,
+            sessions: sessions,
+            token: token
+        )
+    }
+
+    private func executeBatch(
+        item: ToolboxItem,
+        machineIDs: [String],
+        username: String,
+        uniqueID: Int?,
+        sessions: [String: SessionClient],
+        token: String
+    ) async {
+        _ = await ToolboxBatchExecutor.run(
+            machineIDs: machineIDs,
+            onState: { [weak self] machineID, state in
+                self?.updateBatchState(machineID: machineID, state: state)
+            },
+            execute: { [weak self] machineID in
+                guard let self else {
+                    return ToolboxMachineRunOutcome(
+                        machineID: machineID,
+                        runID: "",
+                        succeeded: false,
+                        stdout: "",
+                        stderr: "",
+                        error: "Toolbox store was released."
+                    )
+                }
+                let outcome = await self.execute(
+                    item: item,
+                    machineID: machineID,
+                    username: username,
+                    uniqueID: uniqueID,
+                    session: sessions[machineID],
+                    token: token
+                )
+                self.applyOutcome(outcome)
+                return outcome
+            }
+        )
+
+        isBatchRunning = false
+        status = batchSummary
+        lastRun = ToolboxRunResult(runID: "", status: batchSummary, output: "")
+        onChange?()
+    }
+
+    func execute(
+        item: ToolboxItem,
+        machineID: String,
+        username: String,
+        uniqueID: Int?,
+        session: SessionClient?,
+        token: String
+    ) async -> ToolboxMachineRunOutcome {
+        if let machineRunner {
+            return await machineRunner(item, machineID, username, uniqueID, session, token)
+        }
         if let session, session.launch.targetID == machineID {
             await session.runToolboxItem(item)
         }
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             if session?.launch.targetID == machineID {
-                status = "Sent toolbox run over the remote session"
-            } else {
-                status = "Add an Integration API token in Settings to run Toolbox items from the console."
+                return ToolboxMachineRunOutcome(
+                    machineID: machineID,
+                    runID: "",
+                    succeeded: true,
+                    stdout: "",
+                    stderr: "",
+                    error: ""
+                )
             }
-            onChange?()
-            return
+            return ToolboxMachineRunOutcome(
+                machineID: machineID,
+                runID: "",
+                succeeded: false,
+                stdout: "",
+                stderr: "",
+                error: "Add an Integration API token in Settings to run Toolbox items from the console."
+            )
         }
         var body: [String: Any] = [
             "toolID": item.toolID,
@@ -146,64 +314,99 @@ final class ToolboxStore: ObservableObject {
         do {
             let json = try await post(path: ToolboxAPI.runPath, body: body, token: trimmed)
             let runID = json["runID"].string ?? json["id"].string ?? ""
-            lastRun = ToolboxRunResult(runID: runID, status: runID.isEmpty ? "Run requested" : "Run \(runID) started", output: "")
-            status = lastRun?.status ?? "Run requested"
-            onChange?()
             DiagnosticsLog.shared.log("toolbox", "Run \(item.name) on \(machineID) runID=\(runID)")
-            if !runID.isEmpty {
-                await poll(runID: runID)
+            if runID.isEmpty {
+                return ToolboxMachineRunOutcome(
+                    machineID: machineID,
+                    runID: "",
+                    succeeded: true,
+                    stdout: "",
+                    stderr: "",
+                    error: ""
+                )
             }
+            return await poll(runID: runID, machineID: machineID)
         } catch {
             if session?.launch.targetID == machineID {
-                status = "Sent toolbox run over the remote session"
-            } else {
-                status = error.localizedDescription
-                DiagnosticsLog.shared.error("toolbox", "Run failed: \(error.localizedDescription)")
+                return ToolboxMachineRunOutcome(
+                    machineID: machineID,
+                    runID: "",
+                    succeeded: true,
+                    stdout: "",
+                    stderr: "",
+                    error: ""
+                )
             }
-            onChange?()
+            DiagnosticsLog.shared.error("toolbox", "Run failed: \(error.localizedDescription)")
+            return ToolboxMachineRunOutcome(
+                machineID: machineID,
+                runID: "",
+                succeeded: false,
+                stdout: "",
+                stderr: "",
+                error: error.localizedDescription
+            )
         }
     }
 
-    private func poll(runID: String) async {
-        for _ in 0..<8 {
+    private func updateBatchState(machineID: String, state: ToolboxBatchMachineState) {
+        guard let index = batchRuns.firstIndex(where: { $0.machineID == machineID }) else { return }
+        batchRuns[index].state = state
+        onChange?()
+    }
+
+    private func applyOutcome(_ outcome: ToolboxMachineRunOutcome) {
+        guard let index = batchRuns.firstIndex(where: { $0.machineID == outcome.machineID }) else { return }
+        batchRuns[index].runID = outcome.runID
+        batchRuns[index].stdout = outcome.stdout
+        batchRuns[index].stderr = outcome.stderr
+        batchRuns[index].error = outcome.error
+        batchRuns[index].state = outcome.succeeded ? .succeeded : .failed
+        onChange?()
+    }
+
+    private func poll(runID: String, machineID: String) async -> ToolboxMachineRunOutcome {
+        var lastOutput = ToolboxMachineOutput()
+        for _ in 0..<12 {
             try? await Task.sleep(for: .milliseconds(750))
             do {
                 let token = currentToken
                 let statusJSON = try await post(path: ToolboxAPI.statusPath, body: ["runID": runID], token: token)
                 let complete = statusJSON["complete"].bool ?? false
                 let outputJSON = try? await post(path: ToolboxAPI.outputPath, body: ["runID": runID], token: token)
-                let output = summarizeOutput(outputJSON)
-                lastRun = ToolboxRunResult(
-                    runID: runID,
-                    status: complete ? "Complete" : "Running",
-                    output: output
-                )
-                status = lastRun?.status ?? status
-                onChange?()
-                if complete { return }
+                lastOutput = ToolboxMachineOutput.parse(outputJSON, machineID: machineID)
+                if complete {
+                    let failed = lastOutput.indicatesFailure
+                    return ToolboxMachineRunOutcome(
+                        machineID: machineID,
+                        runID: runID,
+                        succeeded: !failed,
+                        stdout: lastOutput.stdout,
+                        stderr: lastOutput.stderr,
+                        error: failed ? (lastOutput.preLaunchError.isEmpty ? lastOutput.combinedText : lastOutput.preLaunchError) : ""
+                    )
+                }
             } catch {
                 DiagnosticsLog.shared.log("toolbox", "Poll \(runID) failed: \(error.localizedDescription)")
-                return
+                return ToolboxMachineRunOutcome(
+                    machineID: machineID,
+                    runID: runID,
+                    succeeded: false,
+                    stdout: lastOutput.stdout,
+                    stderr: lastOutput.stderr,
+                    error: error.localizedDescription
+                )
             }
         }
+        return ToolboxMachineRunOutcome(
+            machineID: machineID,
+            runID: runID,
+            succeeded: false,
+            stdout: lastOutput.stdout,
+            stderr: lastOutput.stderr,
+            error: "Timed out waiting for tool output."
+        )
     }
-
-    private func summarizeOutput(_ json: JSONValue?) -> String {
-        guard let json else { return "" }
-        let machines = json["machines"].array ?? []
-        return machines.compactMap { machine in
-            let stdout = machine["stdout"].string ?? ""
-            let stderr = machine["stderr"].string ?? ""
-            let pre = machine["preLaunchError"].string ?? ""
-            let code = machine["returnCode"].int.map(String.init) ?? ""
-            return [pre, stdout, stderr, code.isEmpty ? "" : "return \(code)"]
-                .filter { !$0.isEmpty }
-                .joined(separator: "\n")
-        }
-        .joined(separator: "\n\n")
-    }
-
-    private var currentToken = ""
 
     private func post(path: String, body: [String: Any], token: String) async throws -> JSONValue {
         currentToken = token

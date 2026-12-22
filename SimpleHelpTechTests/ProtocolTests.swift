@@ -1221,3 +1221,228 @@ final class BrandingAssetTests: XCTestCase {
         XCTAssertEqual(image?.size.width, image?.size.height)
     }
 }
+
+@MainActor
+final class ToolboxMultiSelectAndBatchTests: XCTestCase {
+    private let machines = [
+        RemoteMachine(machineID: "SG_1", name: "Desk", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Acme / HQ"], hostname: "desk", wanIP: ""),
+        RemoteMachine(machineID: "SG_2", name: "Laptop", online: false, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Acme / HQ"], hostname: "lap", wanIP: ""),
+        RemoteMachine(machineID: "SG_3", name: "Server", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Acme / HQ"], hostname: "srv", wanIP: ""),
+        RemoteMachine(machineID: "SG_4", name: "Other", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Northwind"], hostname: "other", wanIP: "")
+    ]
+
+    func testSelectAllOnlineClearAndIncludeOffline() {
+        var selection = ToolboxMachineSelection()
+        let visible = selection.visibleMachines(from: machines, group: "Acme", subgroup: "HQ")
+        XCTAssertEqual(visible.map(\.machineID), ["SG_1", "SG_3", "SG_2"])
+
+        selection.selectAllOnline(from: visible)
+        XCTAssertEqual(selection.selectedIDs, ["SG_1", "SG_3"])
+        XCTAssertEqual(selection.runButtonTitle, "Run on 2 machines")
+
+        selection.toggle(machines[1])
+        XCTAssertFalse(selection.selectedIDs.contains("SG_2"))
+
+        selection.setIncludeOffline(true, visible: visible)
+        selection.toggle(machines[1])
+        XCTAssertTrue(selection.selectedIDs.contains("SG_2"))
+        XCTAssertEqual(ToolboxMachineSelection.runButtonTitle(count: 1), "Run on 1 machine")
+
+        selection.setIncludeOffline(false, visible: visible)
+        XCTAssertEqual(selection.selectedIDs, ["SG_1", "SG_3"])
+
+        selection.clear()
+        XCTAssertTrue(selection.selectedIDs.isEmpty)
+        XCTAssertEqual(selection.runButtonTitle, "Run on 0 machines")
+    }
+
+    func testSelectionAndSearchSurviveMachineListRefresh() {
+        var selection = ToolboxMachineSelection()
+        selection.search = "Desk"
+        let visible = selection.visibleMachines(from: machines, group: "Acme", subgroup: "All Sub-groups")
+        XCTAssertEqual(visible.map(\.machineID), ["SG_1"])
+        selection.toggle(machines[0])
+        selection.toggle(machines[2])
+
+        let refreshed = [
+            RemoteMachine(machineID: "SG_3", name: "Server", online: true, sessionCount: 1, os: "Windows", consoleUser: "", groups: ["Acme / HQ"], hostname: "srv", wanIP: ""),
+            RemoteMachine(machineID: "SG_1", name: "Desk", online: false, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Acme / HQ"], hostname: "desk", wanIP: ""),
+            RemoteMachine(machineID: "SG_2", name: "Laptop", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Acme / HQ"], hostname: "lap", wanIP: "")
+        ]
+        selection.preserveAcrossRefresh(refreshed)
+        XCTAssertEqual(selection.selectedIDs, ["SG_1", "SG_3"])
+        XCTAssertEqual(selection.search, "Desk")
+        XCTAssertEqual(
+            selection.visibleMachines(from: refreshed, group: "Acme", subgroup: "HQ").map(\.machineID),
+            ["SG_1"]
+        )
+    }
+
+    func testBoundedBatchExecutionCapsConcurrencyAtFour() async {
+        let probe = ConcurrencyProbe()
+        let ids = (1...10).map { "M\($0)" }
+        let outcomes = await ToolboxBatchExecutor.run(
+            machineIDs: ids,
+            maxConcurrent: 4,
+            onState: { _, _ in },
+            execute: { machineID in
+                await probe.enter()
+                try? await Task.sleep(for: .milliseconds(40))
+                await probe.leave()
+                return ToolboxMachineRunOutcome(
+                    machineID: machineID,
+                    runID: machineID,
+                    succeeded: true,
+                    stdout: "ok",
+                    stderr: "",
+                    error: ""
+                )
+            }
+        )
+        XCTAssertEqual(outcomes.count, 10)
+        XCTAssertTrue(outcomes.allSatisfy(\.succeeded))
+        let maxSeen = await probe.maxSeen
+        XCTAssertLessThanOrEqual(maxSeen, 4)
+        XCTAssertGreaterThan(maxSeen, 1)
+    }
+
+    func testRetryFailedKeepsSucceededMachinesAndRerunsFailures() async {
+        let store = makeStore()
+        let attempts = AttemptCounter()
+        store.machineRunner = { _, machineID, _, _, _, _ in
+            let count = attempts.increment(machineID)
+            let shouldFail = machineID == "SG_2" && count == 1
+            return ToolboxMachineRunOutcome(
+                machineID: machineID,
+                runID: "run-\(machineID)-\(count)",
+                succeeded: !shouldFail,
+                stdout: shouldFail ? "" : "ok \(machineID)",
+                stderr: shouldFail ? "boom" : "",
+                error: shouldFail ? "script failed" : ""
+            )
+        }
+
+        let item = ToolboxItem(toolID: "tool-1", name: "Fix Printer", type: "script", notes: "", targetOperatingSystem: "", folder: "", parameters: "")
+        await store.runBatch(
+            item: item,
+            machines: [("SG_1", "Desk"), ("SG_2", "Laptop"), ("SG_3", "Server")],
+            username: "tech",
+            uniqueID: 1,
+            sessions: [:],
+            token: "token"
+        )
+        let afterFirst = store.batchRuns
+        XCTAssertEqual(afterFirst.filter { $0.state == .succeeded }.map(\.machineID).sorted(), ["SG_1", "SG_3"])
+        XCTAssertEqual(afterFirst.filter { $0.state == .failed }.map(\.machineID), ["SG_2"])
+        XCTAssertEqual(store.batchSummary, "2 / 3 succeeded")
+
+        await store.retryFailedBatch(
+            item: item,
+            names: ["SG_2": "Laptop"],
+            username: "tech",
+            uniqueID: 1,
+            sessions: [:],
+            token: "token"
+        )
+        let afterRetry = store.batchRuns
+        XCTAssertEqual(afterRetry.map(\.machineID), ["SG_1", "SG_2", "SG_3"])
+        XCTAssertTrue(afterRetry.allSatisfy { $0.state == .succeeded })
+        XCTAssertEqual(attempts.value("SG_1"), 1)
+        XCTAssertEqual(attempts.value("SG_2"), 2)
+        XCTAssertEqual(attempts.value("SG_3"), 1)
+        XCTAssertEqual(store.batchSummary, "3 / 3 succeeded")
+    }
+
+    func testToolboxOutputParserReadsStdoutStderrAndErrors() throws {
+        let json = try JSONValue.parse("""
+        {"machines":[{"machineID":"SG_1","stdout":"hello","stderr":"warn","preLaunchError":"","returnCode":0}]}
+        """)
+        let output = ToolboxMachineOutput.parse(json, machineID: "SG_1")
+        XCTAssertEqual(output.stdout, "hello")
+        XCTAssertEqual(output.stderr, "warn")
+        XCTAssertFalse(output.indicatesFailure)
+
+        let failed = ToolboxMachineOutput.parse(
+            try JSONValue.parse("""
+            {"machines":[{"machineID":"SG_2","stdout":"","stderr":"","preLaunchError":"offline","returnCode":1}]}
+            """),
+            machineID: "SG_2"
+        )
+        XCTAssertTrue(failed.indicatesFailure)
+        XCTAssertEqual(failed.preLaunchError, "offline")
+    }
+
+    private func makeStore() -> ToolboxStore {
+        let settings = SettingsStore()
+        let auth = AuthClient(serverURL: settings.normalizedServerURL)
+        return ToolboxStore(settings: settings, auth: auth, urlSession: CookieSession.makeURLSession())
+    }
+}
+
+@MainActor
+final class AppearancePersistenceTests: XCTestCase {
+    func testAppearanceDefaultsPreserveHeartPressedDarkLook() {
+        let suite = "simplehelp.appearance.defaults.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertEqual(store.appearanceMode, .dark)
+        XCTAssertEqual(store.colorTheme, .heartPressed)
+        XCTAssertNil(AppearanceMode.system.colorScheme)
+        XCTAssertEqual(AppearanceMode.light.colorScheme, .light)
+        XCTAssertEqual(AppearanceMode.dark.colorScheme, .dark)
+    }
+
+    func testAppearanceModeAndThemePersistAcrossStoreReload() {
+        let suite = "simplehelp.appearance.persist.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let store = SettingsStore(defaults: defaults)
+        store.appearanceMode = .system
+        store.colorTheme = .ocean
+
+        let reloaded = SettingsStore(defaults: defaults)
+        XCTAssertEqual(reloaded.appearanceMode, .system)
+        XCTAssertEqual(reloaded.colorTheme, .ocean)
+
+        reloaded.appearanceMode = .light
+        reloaded.colorTheme = .amber
+        let again = SettingsStore(defaults: defaults)
+        XCTAssertEqual(again.appearanceMode, .light)
+        XCTAssertEqual(again.colorTheme, .amber)
+        defaults.removePersistentDomain(forName: suite)
+    }
+}
+
+private actor ConcurrencyProbe {
+    private(set) var current = 0
+    private(set) var maxSeen = 0
+
+    func enter() {
+        current += 1
+        maxSeen = max(maxSeen, current)
+    }
+
+    func leave() {
+        current -= 1
+    }
+}
+
+private final class AttemptCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts: [String: Int] = [:]
+
+    func increment(_ machineID: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let next = (counts[machineID] ?? 0) + 1
+        counts[machineID] = next
+        return next
+    }
+
+    func value(_ machineID: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts[machineID] ?? 0
+    }
+}

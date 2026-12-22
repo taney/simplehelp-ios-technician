@@ -6,7 +6,7 @@ The app is built for iPhone Duo. CI compiles with **Xcode 27.1** and the **`ipho
 
 Protocol notes live in [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md).
 
-Current marketing version: **2.0.14**.
+Current marketing version: **2.0.15**.
 
 ## Requirements
 
@@ -56,7 +56,15 @@ No third-party Swift packages are used.
 - Lists tools with `POST /api/v1/tools/list` and `Authorization: Bearer <token>`.
 - Runs a tool on the connected machine over the session `COMMAND_RUN_TOOLBOX_ITEM` path, and from the console tab with headless `/api/v1/tools/run` plus status/output polling.
 - Target picker uses searchable Group and Sub-group sheets. Paths split on `\` or `/`, with `All Sub-groups` and `(root)` filters, machine search, and online-first status. The open picker keeps its scroll position across background machine-list refreshes.
+- Console Toolbox uses a multi-select machine checklist with tickboxes, online/offline badges, search, **Select All Online**, **Clear**, and **Include Offline**. Background machine-list polling keeps the selected machine IDs and does not reset the list.
+- A sticky **Run** bar shows the selected count and tool. Running on two or more machines asks for a one-tap confirmation, then executes with at most four concurrent Integration API requests.
+- **Batch Run Results** shows a live `succeeded / total` summary, a progress bar while running, expandable stdout/stderr/error rows, and **Retry Failed**.
 - If no Integration API token is configured, Toolbox asks you to add one in Settings instead of calling a missing `/tools/list` route.
+
+### Appearance
+
+- Settings includes **Appearance Mode** (`System`, `Light`, `Dark`) and a **Color Theme** picker with Heart Pressed (default), Slate, Ocean, Emerald, and Amber.
+- Light, Dark, and System modes use semantic backgrounds and theme accent colors across Login, Machines, session sheets, Terminal chrome, Split Screen chrome, Clipboard/Vault, Toolbox, and Settings.
 
 ## Setup
 
@@ -85,7 +93,7 @@ Open the release on the iPhone, download the `.ipa` directly, then sign and inst
 The unsigned IPA can also be signed locally:
 
 ```bash
-unzip SimpleHelpTech-v2.0.13-b<build>-unsigned.ipa
+unzip SimpleHelpTech-v2.0.15-b<build>-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -111,7 +119,7 @@ xcodegen generate
 xcodebuild -project SimpleHelpTech.xcodeproj -scheme SimpleHelpTech -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, session connect, reconnect, Keychain persistence, nested machine groups, mouse/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed framing, vault storage, Toolbox `/api/v1` request construction, and Toolbox group filtering.
+Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, session connect, reconnect, Keychain persistence, nested machine groups, mouse/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed framing, vault storage, Toolbox `/api/v1` request construction, Toolbox group filtering, multi-machine Toolbox selection, bounded batch execution with Retry Failed, and Appearance / theme persistence.
 
 ## GitHub Actions
 
@@ -133,6 +141,11 @@ If these repository secrets are present, the workflow also builds and attaches a
 - `IOS_PROVISION_BASE64`
 
 ## Changelog
+
+### v2.0.15
+- Console Toolbox can run a tool on multiple machines with a checklist, Select All Online, Clear, Include Offline, search, and a sticky Run bar.
+- Multi-machine runs confirm when two or more machines are selected, execute with bounded concurrency, and show Batch Run Results with Retry Failed.
+- Settings gained Appearance Mode (System / Light / Dark) and Color Theme choices, keeping Heart Pressed as the default palette.
 
 ### v2.0.14
 - Toolbox Group, Sub-group, and Machine pickers open searchable sheets so background refreshes no longer reset scroll position.

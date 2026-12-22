@@ -8,6 +8,41 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section("Appearance") {
+                Picker("Appearance Mode", selection: Binding(
+                    get: { model.settings.appearanceMode },
+                    set: { model.settings.appearanceMode = $0 }
+                )) {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                ForEach(ColorTheme.allCases) { theme in
+                    Button {
+                        model.settings.colorTheme = theme
+                    } label: {
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(theme.accent)
+                                .frame(width: 18, height: 18)
+                                .overlay {
+                                    Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1)
+                                }
+                            Text(theme.title)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if model.settings.colorTheme == theme {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(theme.accent)
+                            }
+                        }
+                    }
+                }
+                Text("Heart Pressed is the default palette. Appearance Mode follows the iPhone when set to System.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Account") {
                 Text(model.console.user?.displayName ?? model.keychain.readCredentials()?.username ?? "Technician")
                 Text(model.settings.normalizedServerURL.absoluteString)

@@ -6,28 +6,38 @@ import Observation
 final class SettingsStore {
     nonisolated static let defaultServerURL = "https://hpconnect.me"
 
+    private let defaults: UserDefaults
+
     var serverURL: String {
-        didSet { UserDefaults.standard.set(serverURL, forKey: "settings.serverURL") }
+        didSet { defaults.set(serverURL, forKey: "settings.serverURL") }
     }
 
     var biometricLockEnabled: Bool {
-        didSet { UserDefaults.standard.set(biometricLockEnabled, forKey: "settings.biometricLockEnabled") }
+        didSet { defaults.set(biometricLockEnabled, forKey: "settings.biometricLockEnabled") }
     }
 
     var biometricLockTimeout: BiometricLockTimeout {
-        didSet { UserDefaults.standard.set(biometricLockTimeout.rawValue, forKey: "settings.biometricLockTimeout") }
+        didSet { defaults.set(biometricLockTimeout.rawValue, forKey: "settings.biometricLockTimeout") }
     }
 
     var diagnosticsEnabled: Bool {
-        didSet { UserDefaults.standard.set(diagnosticsEnabled, forKey: "settings.diagnosticsEnabled") }
+        didSet { defaults.set(diagnosticsEnabled, forKey: "settings.diagnosticsEnabled") }
     }
 
     var rememberPassword: Bool {
-        didSet { UserDefaults.standard.set(rememberPassword, forKey: "settings.rememberPassword") }
+        didSet { defaults.set(rememberPassword, forKey: "settings.rememberPassword") }
     }
 
     var rememberMachinePassword: Bool {
-        didSet { UserDefaults.standard.set(rememberMachinePassword, forKey: "settings.rememberMachinePassword") }
+        didSet { defaults.set(rememberMachinePassword, forKey: "settings.rememberMachinePassword") }
+    }
+
+    var appearanceMode: AppearanceMode {
+        didSet { defaults.set(appearanceMode.rawValue, forKey: AppAppearance.modeKey) }
+    }
+
+    var colorTheme: ColorTheme {
+        didSet { defaults.set(colorTheme.rawValue, forKey: AppAppearance.themeKey) }
     }
 
     var normalizedServerURL: URL {
@@ -46,8 +56,8 @@ final class SettingsStore {
         normalizedServerURL.host ?? "hpconnect.me"
     }
 
-    init() {
-        let defaults = UserDefaults.standard
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         serverURL = defaults.string(forKey: "settings.serverURL") ?? Self.defaultServerURL
         biometricLockEnabled = defaults.object(forKey: "settings.biometricLockEnabled") as? Bool ?? false
         let timeoutRaw = defaults.object(forKey: "settings.biometricLockTimeout") as? Int ?? BiometricLockTimeout.fiveMinutes.rawValue
@@ -55,6 +65,8 @@ final class SettingsStore {
         diagnosticsEnabled = defaults.object(forKey: "settings.diagnosticsEnabled") as? Bool ?? true
         rememberPassword = defaults.object(forKey: "settings.rememberPassword") as? Bool ?? true
         rememberMachinePassword = defaults.object(forKey: "settings.rememberMachinePassword") as? Bool ?? true
+        appearanceMode = AppAppearance.mode(from: defaults)
+        colorTheme = AppAppearance.theme(from: defaults)
     }
 
     nonisolated static func normalize(_ raw: String) -> URL? {
