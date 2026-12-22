@@ -169,8 +169,9 @@ final class MockWebSocketTransport: WebSocketTransporting {
     }
 
     func fail(_ error: Error) {
-        waiters.forEach { $0.resume(throwing: error) }
+        let pending = waiters
         waiters.removeAll()
+        pending.forEach { $0.resume(throwing: error) }
     }
 }
 
@@ -338,6 +339,10 @@ final class ConsoleReconnectTests: XCTestCase {
 
         console.connect()
         try await waitUntil(timeout: 1) { mocks.count == 1 && mocks[0].sent.count >= 1 }
+        guard mocks.count == 1 else {
+            XCTFail("Console mock transport was not created")
+            return
+        }
         mocks[0].enqueue(.text(#"{"code":1}"#))
         mocks[0].enqueue(.text(#"{"transientTechUser":{"uniqueID":1,"displayName":"Taney","username":"taney","emailAddress":"","permissions":{"canRemoteAccess":true,"canRemoteSupport":true}}}"#))
         try await waitUntil(timeout: 2) { console.isReady }
@@ -363,6 +368,10 @@ final class ConsoleReconnectTests: XCTestCase {
         XCTAssertEqual(console.machines.first?.displayName, "HAND-PAINTERS")
 
         try await waitUntil(timeout: 1) { mocks.count == 2 && mocks[1].sent.count >= 1 }
+        guard mocks.count == 2 else {
+            XCTFail("Reconnect mock transport was not created")
+            return
+        }
         mocks[1].enqueue(.text(#"{"code":1}"#))
         mocks[1].enqueue(.text(#"{"transientTechUser":{"uniqueID":1,"displayName":"Taney","username":"taney","emailAddress":"","permissions":{"canRemoteAccess":true,"canRemoteSupport":true}}}"#))
         try await waitUntil(timeout: 2) { console.isReady }

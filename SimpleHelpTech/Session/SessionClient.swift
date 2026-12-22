@@ -334,8 +334,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
                 do {
                     try await socket.sendJSON(PlaneMultiplexer.wrapTransaction(conv: current, request: request))
                 } catch {
-                    self.pending.removeValue(forKey: current)
-                    continuation.resume(throwing: error)
+                    if let pendingContinuation = self.pending.removeValue(forKey: current) {
+                        pendingContinuation.resume(throwing: error)
+                    }
                 }
             }
         }
