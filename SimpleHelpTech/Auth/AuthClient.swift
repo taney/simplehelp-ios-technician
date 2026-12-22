@@ -63,7 +63,17 @@ final class AuthClient {
     }
 
     func currentSessionToken() -> String? {
-        CookieSession.currentToken(for: serverURL) ?? keychain.readSessionToken()
+        currentSessionTokenWithSource().token
+    }
+
+    func currentSessionTokenWithSource() -> (token: String?, source: String) {
+        if let cookie = CookieSession.currentToken(for: serverURL), !cookie.isEmpty {
+            return (cookie, "cookie")
+        }
+        if let stored = keychain.readSessionToken(), !stored.isEmpty {
+            return (stored, "keychain")
+        }
+        return (nil, "none")
     }
 
     private func persistSession(from token: String?) {

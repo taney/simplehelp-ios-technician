@@ -130,3 +130,35 @@ final class AuthHandshakePayloadTests: XCTestCase {
         XCTAssertEqual(json["os"].string, "iOS (WebTech)")
     }
 }
+
+final class WebSocketRequestBuilderTests: XCTestCase {
+    func testOriginHeaderUsesHTTPSForDefaultServer() {
+        let server = URL(string: "https://hpconnect.me")!
+        let websocket = URL(string: "wss://hpconnect.me/")!
+        let request = WebSocketRequestBuilder.makeRequest(websocketURL: websocket, serverURL: server, sessionToken: nil)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), "https://hpconnect.me")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+    }
+
+    func testOriginHeaderKeepsNonDefaultPort() {
+        let server = URL(string: "https://help.example.com:8443")!
+        XCTAssertEqual(WebSocketRequestBuilder.originHeaderValue(for: server), "https://help.example.com:8443")
+    }
+
+    func testOriginHeaderUsesHTTPForWS() {
+        let server = URL(string: "http://192.168.1.10:8080")!
+        XCTAssertEqual(WebSocketRequestBuilder.originHeaderValue(for: server), "http://192.168.1.10:8080")
+    }
+
+    func testCookieHeaderWhenTokenPresent() {
+        let server = URL(string: "https://hpconnect.me")!
+        let websocket = URL(string: "wss://hpconnect.me/")!
+        let request = WebSocketRequestBuilder.makeRequest(
+            websocketURL: websocket,
+            serverURL: server,
+            sessionToken: "session-token-value"
+        )
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), "https://hpconnect.me")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Cookie"), "shelp-tc-sessionid=session-token-value")
+    }
+}

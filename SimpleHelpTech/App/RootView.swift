@@ -13,6 +13,7 @@ struct RootView: View {
                 LoginView()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .fullScreenCover(item: Binding(
             get: { model.sessionLaunch },
             set: { model.sessionLaunch = $0 }

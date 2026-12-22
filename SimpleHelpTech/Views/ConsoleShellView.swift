@@ -9,11 +9,14 @@ struct ConsoleShellView: View {
 
     var body: some View {
         let _ = model.consoleTick
-        if horizontalSizeClass == .compact {
-            compactTabs
-        } else {
-            splitLayout
+        GeometryReader { proxy in
+            if proxy.size.width < 700 && horizontalSizeClass == .compact {
+                compactTabs
+            } else {
+                splitLayout
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var compactTabs: some View {

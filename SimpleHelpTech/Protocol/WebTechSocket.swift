@@ -21,6 +21,7 @@ protocol WebTechSocketDelegate: AnyObject {
 
 final class WebTechSocket: NSObject, URLSessionWebSocketDelegate {
     let url: URL
+    let serverURL: URL
     let session: URLSession
     let host: String
     let keychain: KeychainStore
@@ -30,30 +31,47 @@ final class WebTechSocket: NSObject, URLSessionWebSocketDelegate {
     private var task: URLSessionWebSocketTask?
     private var receiveLoopRunning = false
     private var authenticated = false
+    private var handshakeSent = false
     var sessionToken: String?
+    var tokenSource = "none"
 
-    init(url: URL, session: URLSession, host: String, keychain: KeychainStore = KeychainStore()) {
+    init(url: URL, serverURL: URL, session: URLSession, host: String, keychain: KeychainStore = KeychainStore()) {
         self.url = url
+        self.serverURL = serverURL
         self.session = session
         self.host = host
         self.keychain = keychain
         super.init()
     }
 
-    func connect(sessionToken: String?) {
+    func connect(sessionToken: String?, tokenSource: String = "unknown") {
         self.sessionToken = sessionToken
-        setState(.connecting, "Opening \(url.absoluteString)")
-        let task = session.webSocketTask(with: url)
+        self.tokenSource = tokenSource
+        handshakeSent = false
+        authenticated = false
+
+        let request = WebSocketRequestBuilder.makeRequest(
+            websocketURL: url,
+            serverURL: serverURL,
+            sessionToken: sessionToken
+        )
+        let origin = request.value(forHTTPHeaderField: "Origin") ?? ""
+        let cookiePresent = request.value(forHTTPHeaderField: "Cookie") != nil
+        setState(
+            .connecting,
+            "Opening \(url.absoluteString) Origin=\(origin) cookieHeader=\(cookiePresent) \(WebSocketRequestBuilder.tokenLogDescription(token: sessionToken, source: tokenSource))"
+        )
+
+        let task = session.webSocketTask(with: request)
         self.task = task
         task.resume()
         startReceiveLoop()
-        Task { await self.sendHandshake() }
     }
 
     func close() {
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
-        setState(.closed, "Socket closed")
+        setState(.closed, "Socket closed locally")
     }
 
     func sendJSON(_ object: [String: Any]) async throws {
@@ -65,11 +83,13 @@ final class WebTechSocket: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func sendHandshake() async {
+        guard !handshakeSent else { return }
+        handshakeSent = true
         setState(.handshake, "Sending cookie handshake")
         do {
             try await sendJSON(PlaneMultiplexer.handshakePayload(sessionToken: sessionToken))
         } catch {
-            setState(.failed, error.localizedDescription)
+            setState(.failed, describe(error))
         }
     }
 
@@ -102,7 +122,7 @@ final class WebTechSocket: NSObject, URLSessionWebSocketDelegate {
                 }
                 await handle(message)
             } catch {
-                setState(.closed, error.localizedDescription)
+                setState(.closed, "Receive failed: \(describe(error))")
                 receiveLoopRunning = false
                 return
             }
@@ -169,7 +189,7 @@ final class WebTechSocket: NSObject, URLSessionWebSocketDelegate {
             do {
                 try await sendJSON(PlaneMultiplexer.rememberedDeviceReply(key: key))
             } catch {
-                setState(.failed, error.localizedDescription)
+                setState(.failed, describe(error))
             }
         case SHPC.totpTokenSet:
             if let key = value["message"].string {
@@ -192,11 +212,24 @@ final class WebTechSocket: NSObject, URLSessionWebSocketDelegate {
         delegate?.socket(self, didChangeState: state, detail: detail)
     }
 
+    private func describe(_ error: Error) -> String {
+        let nsError = error as NSError
+        return "\(error.localizedDescription) [\(nsError.domain) \(nsError.code)]"
+    }
+
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
-        setState(.handshake, "WebSocket opened")
+        setState(.handshake, "WebSocket opened protocol=\(`protocol` ?? "none")")
+        Task { await self.sendHandshake() }
     }
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
-        setState(.closed, "WebSocket closed (\(closeCode.rawValue))")
+        let reasonText = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        setState(.closed, "WebSocket closed code=\(closeCode.rawValue) reason=\(reasonText)")
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            setState(.failed, "URLSession task completed: \(describe(error))")
+        }
     }
 }

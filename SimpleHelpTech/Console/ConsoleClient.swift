@@ -27,12 +27,14 @@ final class ConsoleClient: WebTechSocketDelegate {
         disconnect()
         let socket = WebTechSocket(
             url: settings.websocketURL,
+            serverURL: settings.normalizedServerURL,
             session: urlSession,
             host: settings.host
         )
         socket.delegate = self
         self.socket = socket
-        socket.connect(sessionToken: auth.currentSessionToken())
+        let token = auth.currentSessionTokenWithSource()
+        socket.connect(sessionToken: token.token, tokenSource: token.source)
     }
 
     func disconnect() {

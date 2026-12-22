@@ -14,7 +14,7 @@ struct LoginView: View {
         NavigationStack {
             Form {
                 Section("Server") {
-                    TextField("https://hpconnect.me", text: $serverURL)
+                    TextField("https://hpconnect.me", text: $serverURL, prompt: Text("https://hpconnect.me"))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
@@ -22,11 +22,13 @@ struct LoginView: View {
 
                 switch model.authStep {
                 case .credentials:
-                    Section("Technician") {
-                        TextField("Username", text: $username)
+                    Section("Account") {
+                        TextField("Username", text: $username, prompt: Text("Username"))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                        SecureField("Password", text: $password)
+                            .textContentType(.username)
+                        SecureField("Password", text: $password, prompt: Text("Password"))
+                            .textContentType(.password)
                     }
                     Section {
                         Button(model.isAuthenticating ? "Signing in…" : "Sign In") {
@@ -51,15 +53,15 @@ struct LoginView: View {
                             Text("Add this secret to your authenticator app:")
                             Text(secret).font(.body.monospaced())
                         }
-                        SecureField("Authentication code", text: $mfaCode)
+                        SecureField("Authentication code", text: $mfaCode, prompt: Text("Authentication code"))
                         Button("Verify") {
                             Task { await model.submitMFA(code: mfaCode) }
                         }
                     }
                 case .passwordReset(let minimum):
                     Section("Choose a new password") {
-                        SecureField("New password", text: $newPassword)
-                        SecureField("Confirm password", text: $confirmPassword)
+                        SecureField("New password", text: $newPassword, prompt: Text("New password"))
+                        SecureField("Confirm password", text: $confirmPassword, prompt: Text("Confirm password"))
                         Text("Minimum length: \(minimum)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -86,7 +88,8 @@ struct LoginView: View {
                     }
                 }
             }
-            .navigationTitle("SimpleHelp Technician")
+            .navigationTitle("Sign In")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Diagnostics") { showDiagnostics = true }
@@ -101,6 +104,7 @@ struct LoginView: View {
                 Task { await model.prepareLogin() }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func mfaTitle(_ challenge: MFAChallenge) -> String {
