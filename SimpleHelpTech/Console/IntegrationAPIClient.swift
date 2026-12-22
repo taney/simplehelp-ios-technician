@@ -55,4 +55,36 @@ final class IntegrationAPIClient {
         }
         return MachinePropertiesDecoder.parse(json, fallbackMachineID: machineID)
     }
+
+    func fetchMachineDetails(machineID: String, token: String) async throws -> JSONValue {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw IntegrationAPIError.missingToken }
+        guard let url = URL(string: settings.normalizedServerURL.absoluteString + "/api/v1/machines/get") else {
+            throw IntegrationAPIError.rejected("Invalid server URL.")
+        }
+        var request = AuthClient.makeRequest(
+            url: url,
+            method: "POST",
+            body: try JSONDict.encode(["machineID": machineID])
+        )
+        request.setValue("Bearer \(trimmed)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await urlSession.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        DiagnosticsLog.shared.log("console", "POST /api/v1/machines/get machine=\(machineID) -> \(status)")
+        guard (200..<300).contains(status) else {
+            throw IntegrationAPIError.http(status)
+        }
+        if data.isEmpty { return .object([:]) }
+        let json = try JSONValue.parse(data)
+        if json["success"].bool == false {
+            throw IntegrationAPIError.rejected(json["reason"].string ?? "The server rejected the machine details request.")
+        }
+        if let array = json.array {
+            return array.first { ($0["machineID"].string ?? "") == machineID } ?? array.first ?? json
+        }
+        if json["machine"].object != nil {
+            return json["machine"]
+        }
+        return json
+    }
 }

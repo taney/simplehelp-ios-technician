@@ -31,6 +31,7 @@ No third-party Swift packages are used.
 
 - Live Remote Access machine list with nested `/` groups such as `CWDL - CWDL CPAs / Servers`, collapsible folders, search, and online/total badges.
 - **Pinned & Recent** sits at the top of Machines. Pin or unpin with the pin button or a swipe action. Pins and the last eight sessions stay on this iPhone.
+- Device Information shows hostname, **LAN IP**, and WAN IP. LAN IP is read from WebTech machine fields such as `ipAddresses`, `lanIP`, and `localIP`, then from Integration API `/api/v1/machines/get` adapter `ip` values when a token is saved. Multiple local IPs are listed separately, and each address can be copied with one tap.
 - Tapping an online machine opens a native session immediately.
 - Support queue connect, active session list, and Toolbox tab.
 - Returning from the background reconnects the console socket without a POSIX abort banner.
@@ -129,7 +130,7 @@ xcodegen generate
 xcodebuild -project SimpleHelpTech.xcodeproj -scheme SimpleHelpTech -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, session connect, reconnect, Keychain persistence, nested machine groups, mouse/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed framing, vault storage, Toolbox `/api/v1` request construction, Toolbox group filtering, multi-machine Toolbox selection, bounded batch execution with Retry Failed, Appearance / theme persistence, monitor switching and per-monitor zoom memory, shortcut-bar persistence, pinned/recent machine ordering, and quality/bandwidth grab settings.
+Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, session connect, reconnect, Keychain persistence, nested machine groups, mouse/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed framing, vault storage, Toolbox `/api/v1` request construction, Toolbox group filtering, multi-machine Toolbox selection, bounded batch execution with Retry Failed, Appearance / theme persistence, monitor switching and per-monitor zoom memory, shortcut-bar persistence, pinned/recent machine ordering, quality/bandwidth grab settings, and LAN IP parsing from machine details and properties.
 
 ## GitHub Actions
 
@@ -158,6 +159,7 @@ If these repository secrets are present, the workflow also builds and attaches a
 - Bluetooth mouse and trackpad hover, scroll, right-click, and drag are supported on iOS 17+.
 - Machines can be pinned, and a Pinned & Recent section keeps frequent servers one tap away.
 - Crisp / Balanced / Low-Bandwidth quality presets write WebTech `SCREEN_GRAB` parameters, with a live latency / FPS pill. Blank Screen and Lock Input stay hidden because WebTech does not expose those commands.
+- Device Information now shows LAN IP next to WAN IP, including multiple local adapters, with one-tap copy.
 
 ### v2.0.15
 - Console Toolbox can run a tool on multiple machines with a checklist, Select All Online, Clear, Include Offline, search, and a sticky Run bar.

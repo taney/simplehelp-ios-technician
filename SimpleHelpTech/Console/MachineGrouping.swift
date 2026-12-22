@@ -74,7 +74,7 @@ enum MachineGrouping {
         machines.filter { machine in
             if onlineOnly && !machine.online { return false }
             if search.isEmpty { return true }
-            return [machine.displayName, machine.hostname, machine.os, machine.consoleUser, machine.machineID, machine.groupPath]
+            return [machine.displayName, machine.hostname, machine.os, machine.consoleUser, machine.machineID, machine.groupPath, machine.wanIP, machine.lanIPDisplay]
                 .joined(separator: " ")
                 .localizedCaseInsensitiveContains(search)
         }

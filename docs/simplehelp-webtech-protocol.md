@@ -141,7 +141,7 @@ Target selection rule from the JS: an id starting with \`"SG_"\` uses CONNECT_TO
 
 License error: the connect response has \`"type": -3\` (PC.LICENSE) with \`note\`, optional \`translationKey\`, and \`sessionLimit\`.
 
-**Machine** fields used by the UI: \`machineID\` (string, \`"SG_..."\`), \`name\`, \`online\` (bool), \`sessionCount\` (int; >0 means "in session"), \`os\` (string), \`consoleUser\` (string), \`groups\` (array of group-name strings, the path from root to parent; empty or missing means top level). The server may send more fields; decode tolerantly.
+**Machine** fields used by the UI: \`machineID\` (string, \`"SG_..."\`), \`name\`, \`online\` (bool), \`sessionCount\` (int; >0 means "in session"), \`os\` (string), \`consoleUser\` (string), \`groups\` (array of group-name strings, the path from root to parent; empty or missing means top level). The server may send more fields; decode tolerantly. The native client also reads \`hostname\`, \`wanIP\`, and any LAN fields present on the machine object (\`ipAddresses\`, \`lanIP\`, \`localIP\`, \`internalIP\`, \`networkAdapters\`). WebTech's machine list UI itself only renders OS and console user. The Integration API Machine Object documents \`wanIP\` plus \`ipAddresses\` as \`[{ ip, mac, name }]\` LAN adapters, and \`/machines/get\` returns that object.
 **Customer** fields: \`customerID\`, \`os\`, \`username\`, \`details\` (object of label to value, rendered as the customer name/summary).
 **Session** fields: \`sessionID\`, \`customer\` (a Customer object).
 **Groups:** built client-side from each machine's \`groups\` path. There is no separate group request.

@@ -242,6 +242,27 @@ final class AppModel {
         )
     }
 
+    func fetchMachineLANIPs(machineID: String) async -> [String] {
+        guard hasIntegrationAPIToken else { return [] }
+        do {
+            let details = try await integrationAPI.fetchMachineDetails(
+                machineID: machineID,
+                token: keychain.readIntegrationAPIToken() ?? ""
+            )
+            var ips = MachineNetworkInfo.lanIPs(from: details)
+            if ips.isEmpty, let properties = try? await fetchServerMachineProperties(machineID: machineID) {
+                ips = MachineNetworkInfo.lanIPs(fromProperties: properties)
+            }
+            return ips
+        } catch {
+            DiagnosticsLog.shared.error("console", "LAN IP lookup failed: \(error.localizedDescription)")
+            if let properties = try? await fetchServerMachineProperties(machineID: machineID) {
+                return MachineNetworkInfo.lanIPs(fromProperties: properties)
+            }
+            return []
+        }
+    }
+
     func runToolboxItem(_ item: ToolboxItem, machineID: String) async {
         let username = console.user?.username ?? keychain.readCredentials()?.username ?? ""
         await toolbox.run(

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct MachineBrowserView: View {
     @Environment(AppModel.self) private var model
@@ -307,6 +308,9 @@ struct MachineRow: View {
 struct MachineInspectorView: View {
     @Environment(AppModel.self) private var model
     let machine: RemoteMachine
+    @State private var lanIPs: [String] = []
+    @State private var lanStatus = ""
+    @State private var copiedLabel = ""
 
     var body: some View {
         List {
@@ -326,17 +330,56 @@ struct MachineInspectorView: View {
                     )
                 }
             }
-            Section("Details") {
+            Section("Device Information") {
                 labeled("Status", machine.online ? "Online" : "Offline")
                 labeled("Group", machine.groupPath)
                 labeled("OS", machine.os)
                 labeled("User", machine.consoleUser)
-                labeled("Hostname", machine.hostname)
-                labeled("WAN IP", machine.wanIP)
+                copyable("Hostname", machine.hostname)
+                lanIPRows
+                copyable("WAN IP", machine.wanIP)
                 labeled("Machine ID", machine.machineID)
+                if !copiedLabel.isEmpty {
+                    Text("Copied \(copiedLabel)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if !lanStatus.isEmpty {
+                    Text(lanStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .navigationTitle(machine.displayName)
+        .task {
+            lanIPs = machine.lanIPs
+            if lanIPs.isEmpty {
+                lanStatus = model.hasIntegrationAPIToken ? "Looking up LAN IP…" : ""
+            }
+            let remote = await model.fetchMachineLANIPs(machineID: machine.machineID)
+            lanIPs = MachineNetworkInfo.merging(machine.lanIPs, remote)
+            if lanIPs.isEmpty {
+                lanStatus = model.hasIntegrationAPIToken
+                    ? "No LAN IP was returned for this machine."
+                    : "LAN IP appears when the machine list or Integration API reports local adapters."
+            } else {
+                lanStatus = ""
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var lanIPRows: some View {
+        if lanIPs.isEmpty {
+            labeled("LAN IP", "")
+        } else if lanIPs.count == 1 {
+            copyable("LAN IP", lanIPs[0])
+        } else {
+            ForEach(Array(lanIPs.enumerated()), id: \.offset) { index, ip in
+                copyable(index == 0 ? "LAN IP" : "LAN IP \(index + 1)", ip)
+            }
+        }
     }
 
     private func labeled(_ title: String, _ value: String) -> some View {
@@ -345,5 +388,29 @@ struct MachineInspectorView: View {
             Spacer()
             Text(value.isEmpty ? "—" : value)
         }
+    }
+
+    private func copyable(_ title: String, _ value: String) -> some View {
+        Button {
+            guard !value.isEmpty else { return }
+            UIPasteboard.general.string = value
+            copiedLabel = title
+        } label: {
+            HStack {
+                Text(title).foregroundStyle(.secondary)
+                Spacer()
+                Text(value.isEmpty ? "—" : value)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.trailing)
+                if !value.isEmpty {
+                    Image(systemName: "doc.on.doc")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(value.isEmpty)
+        .accessibilityLabel(value.isEmpty ? title : "Copy \(title) \(value)")
     }
 }

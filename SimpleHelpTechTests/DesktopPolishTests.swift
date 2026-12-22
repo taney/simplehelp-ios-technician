@@ -244,3 +244,63 @@ final class SessionQualitySettingsTests: XCTestCase {
         XCTAssertTrue(TechnicianRemoteControl.unsupportedReason.contains("does not fake"))
     }
 }
+
+final class MachineLANIPParsingTests: XCTestCase {
+    func testParsesIntegrationAPIAdapterListAndKeepsMultipleLANIPs() throws {
+        let json = try JSONValue.parse("""
+        {
+          "machineID":"SG_HQ",
+          "name":"HQ-DC01",
+          "hostname":"HQ-DC01",
+          "wanIP":"203.0.113.10",
+          "ipAddresses":[
+            {"ip":"192.168.10.21","mac":"00:11:22:33:44:55","name":"Ethernet"},
+            {"ip":"10.0.0.8","mac":"00:11:22:33:44:66","name":"Wi-Fi"},
+            {"ip":"127.0.0.1","mac":"00:00:00:00:00:00","name":"Loopback"}
+          ]
+        }
+        """)
+        let machine = try XCTUnwrap(RemoteMachine.parse(json))
+        XCTAssertEqual(machine.wanIP, "203.0.113.10")
+        XCTAssertEqual(machine.lanIPs, ["192.168.10.21", "10.0.0.8"])
+        XCTAssertEqual(machine.lanIPDisplay, "192.168.10.21, 10.0.0.8")
+    }
+
+    func testParsesAlternateLANFieldsAndMachineProperties() throws {
+        let json = try JSONValue.parse("""
+        {
+          "machineID":"SG_LAB",
+          "name":"Win11-Workstation",
+          "lanIP":"192.168.50.14",
+          "localIP":"192.168.50.14",
+          "internalIP":"172.16.4.9",
+          "networkAdapters":[{"address":"172.16.4.9"}],
+          "properties":[{"key":"LAN IP","value":"192.168.50.20, 192.168.50.21"}]
+        }
+        """)
+        XCTAssertEqual(
+            MachineNetworkInfo.lanIPs(from: json),
+            ["172.16.4.9", "192.168.50.14", "192.168.50.20", "192.168.50.21"]
+        )
+
+        let properties = [
+            MachineProperty(key: "Site", value: "Demo Lab"),
+            MachineProperty(key: "Local IP", value: "10.10.10.4")
+        ]
+        XCTAssertEqual(MachineNetworkInfo.lanIPs(fromProperties: properties), ["10.10.10.4"])
+        XCTAssertEqual(
+            MachineNetworkInfo.merging(["192.168.10.21"], ["192.168.10.21", "10.0.0.8"]),
+            ["192.168.10.21", "10.0.0.8"]
+        )
+    }
+
+    func testCustomerStyleStringArrayAndMissingLANIP() throws {
+        let customer = try JSONValue.parse(#"{"ipAddresses":["192.168.1.40","192.168.1.41"]}"#)
+        XCTAssertEqual(MachineNetworkInfo.lanIPs(from: customer), ["192.168.1.40", "192.168.1.41"])
+
+        let bare = try JSONValue.parse(#"{"machineID":"SG_EMPTY","name":"Lab-Kiosk","wanIP":"198.51.100.8"}"#)
+        let machine = try XCTUnwrap(RemoteMachine.parse(bare))
+        XCTAssertTrue(machine.lanIPs.isEmpty)
+        XCTAssertEqual(machine.wanIP, "198.51.100.8")
+    }
+}
