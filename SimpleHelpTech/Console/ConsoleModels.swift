@@ -131,12 +131,14 @@ struct SessionLaunch: Identifiable, Hashable {
     var id: String
     var targetID: String
     var title: String
+    var osHint: String
     var startedAt: Date
 
-    init(id: String = UUID().uuidString, targetID: String, title: String, startedAt: Date = Date()) {
+    init(id: String = UUID().uuidString, targetID: String, title: String, osHint: String = "", startedAt: Date = Date()) {
         self.id = id
         self.targetID = targetID
         self.title = title
+        self.osHint = osHint
         self.startedAt = startedAt
     }
 }

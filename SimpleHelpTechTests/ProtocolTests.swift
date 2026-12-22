@@ -551,3 +551,97 @@ final class MachineGroupingTests: XCTestCase {
         )
     }
 }
+
+final class SessionInputProtocolTests: XCTestCase {
+    func testMouseFramesUseNativeButtonAndIntegerPoints() throws {
+        let move = try encodedSession(subplane: 0, payload: SessionMessages.mouseMove(x: 100, y: 200))
+        XCTAssertEqual(move["plane"].int, 2)
+        XCTAssertEqual(move["payload"]["plane"].int, 0)
+        XCTAssertEqual(move["payload"]["payload"]["type"].int, 131073)
+        XCTAssertEqual(move["payload"]["payload"]["point"]["x"].int, 100)
+        XCTAssertEqual(move["payload"]["payload"]["point"]["y"].int, 200)
+
+        let down = try encodedSession(subplane: 0, payload: SessionMessages.mouseButton(down: true, button: 1024, native: 0, x: 100, y: 200))
+        XCTAssertEqual(down["payload"]["payload"]["type"].int, 131074)
+        XCTAssertEqual(down["payload"]["payload"]["button"].int, 1024)
+        XCTAssertEqual(down["payload"]["payload"]["nativebutton"].int, 0)
+        XCTAssertEqual(down["payload"]["payload"]["point"]["x"].int, 100)
+
+        let up = try encodedSession(subplane: 0, payload: SessionMessages.mouseButton(down: false, button: 4096, native: 2, x: 40, y: 50))
+        XCTAssertEqual(up["payload"]["payload"]["type"].int, 131075)
+        XCTAssertEqual(up["payload"]["payload"]["button"].int, 4096)
+        XCTAssertEqual(up["payload"]["payload"]["nativebutton"].int, 2)
+
+        let wheel = try encodedSession(subplane: 0, payload: SessionMessages.mouseWheel(-1))
+        XCTAssertEqual(wheel["payload"]["payload"]["type"].int, 131076)
+        XCTAssertEqual(wheel["payload"]["payload"]["amount"].int, -1)
+    }
+
+    func testWindowsUsesVKWindowsAndMacUsesVKMeta() {
+        XCTAssertEqual(JavaKeyMapper.superKeyCode(osName: "Windows 11 Pro"), 524)
+        XCTAssertEqual(JavaKeyMapper.superKeyLabel(osName: "Windows 11"), "Win")
+        XCTAssertEqual(JavaKeyMapper.superKeyCode(osName: "macOS Sonoma"), 157)
+        XCTAssertEqual(JavaKeyMapper.superKeyLabel(osName: "Mac OS X"), "Cmd")
+        XCTAssertEqual(RemoteOSKind.detect("").superKeyCode, 524)
+    }
+
+    func testSoftKeyboardPrintableAndSpecialKeys() {
+        let printable = JavaKeyMapper.unicodeKeyMessage(codePoint: 65, pressed: true, modifier: 4, andRelease: true)
+        XCTAssertEqual(printable["type"] as? Int, 65536)
+        XCTAssertEqual(printable["preferMappedMode"] as? Bool, true)
+        XCTAssertEqual(printable["characterTyped"] as? Int, 65)
+        XCTAssertEqual(printable["javaKeycode"] as? Int, 0)
+        XCTAssertEqual(printable["nativeKeycode"] as? Int, -1)
+        XCTAssertEqual(printable["andRelease"] as? Bool, true)
+        XCTAssertEqual(printable["modifier"] as? Int, 4)
+
+        let backspace = JavaKeyMapper.mappedKeyMessage(javaKeycode: 8, pressed: true, modifier: 0, andRelease: true)
+        XCTAssertEqual(backspace["preferMappedMode"] as? Bool, false)
+        XCTAssertEqual(backspace["javaKeycode"] as? Int, 8)
+        XCTAssertEqual(backspace["characterTyped"] as? Int, 65535)
+
+        let enter = JavaKeyMapper.mappedKeyMessage(javaKeycode: 10, pressed: true, modifier: 0, andRelease: true)
+        XCTAssertEqual(enter["javaKeycode"] as? Int, 10)
+        XCTAssertEqual(enter["andRelease"] as? Bool, true)
+    }
+
+    func testTerminalFramesAndOutputDecoding() throws {
+        let start = try encodedSession(subplane: 5, payload: SessionMessages.terminalNew(shell: 1))
+        XCTAssertEqual(start["payload"]["plane"].int, 5)
+        XCTAssertEqual(start["payload"]["payload"]["type"].int, 655369)
+        XCTAssertEqual(start["payload"]["payload"]["shell"].int, 1)
+        XCTAssertEqual(start["payload"]["payload"]["terminalNumber"].int, 0)
+
+        let size = try encodedSession(subplane: 5, payload: SessionMessages.terminalWinSize(rows: 24, cols: 80))
+        XCTAssertEqual(size["payload"]["payload"]["type"].int, 655364)
+        XCTAssertEqual(size["payload"]["payload"]["rows"].int, 24)
+        XCTAssertEqual(size["payload"]["payload"]["cols"].int, 80)
+
+        let command = try encodedSession(subplane: 5, payload: SessionMessages.terminalCommand("dir\r"))
+        XCTAssertEqual(command["payload"]["payload"]["type"].int, 655362)
+        XCTAssertEqual(command["payload"]["payload"]["dataString"].string, "dir\r")
+
+        let output = try JSONValue.parse(#"{"type":655363,"data":"C:\\>"}"#)
+        XCTAssertEqual(output["type"].int, 655363)
+        XCTAssertEqual(output["data"].string, "C:\\>")
+        let alt = try JSONValue.parse(#"{"type":655363,"dataString":"ok"}"#)
+        XCTAssertEqual(alt["dataString"].string, "ok")
+        XCTAssertEqual(RemoteOSKind.detect("Windows 11").terminalShell, 1)
+        XCTAssertEqual(RemoteOSKind.detect("Ubuntu Linux").terminalShell, 3)
+    }
+
+    func testControlAltDeleteEnvelope() throws {
+        let frame = try encodedSession(subplane: 4, payload: SessionMessages.cad(conv: "0"))
+        XCTAssertEqual(frame["plane"].int, 2)
+        XCTAssertEqual(frame["payload"]["plane"].int, 4)
+        XCTAssertEqual(frame["payload"]["payload"]["type"].int, 524288)
+        XCTAssertEqual(frame["payload"]["payload"]["conv"].string, "0")
+        XCTAssertEqual(frame["payload"]["payload"]["command"]["type"].int, 65558)
+        XCTAssertEqual(frame["payload"]["payload"]["command"]["command"]["type"].int, -1061158876)
+    }
+
+    private func encodedSession(subplane: Int, payload: [String: Any]) throws -> JSONValue {
+        let wrapped = PlaneMultiplexer.wrapSession(subplane: subplane, payload: payload)
+        return try JSONValue.parse(JSONDict.encode(wrapped))
+    }
+}

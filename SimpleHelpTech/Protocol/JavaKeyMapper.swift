@@ -40,13 +40,22 @@ enum JavaKeyMapper {
         case "ArrowRight", "Right": return right
         case "ArrowDown", "Down": return down
         case "Delete": return delete
-        case "Meta", "Cmd", "Win", "Command": return meta
+        case "Meta", "Cmd", "Command": return meta
+        case "Win", "Windows": return windows
         default:
             if key.hasPrefix("F"), let number = Int(key.dropFirst()), (1...24).contains(number) {
                 return number <= 12 ? 111 + number : 61440 + (number - 13)
             }
             return nil
         }
+    }
+
+    static func superKeyCode(osName: String) -> Int {
+        RemoteOSKind.detect(osName).superKeyCode
+    }
+
+    static func superKeyLabel(osName: String) -> String {
+        RemoteOSKind.detect(osName).superKeyLabel
     }
 
     static func vk(forCharacter character: Character) -> Int? {

@@ -51,7 +51,7 @@ xcodegen generate
 xcodebuild -project SimpleHelpTech.xcodeproj -scheme SimpleHelpTech -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` single/batch parser, plane 0/1/2 multiplexer, Java keycode mapper, auth/handshake payload encoding, machine-tap session `connectTo`, background abort reconnect, Keychain save/load/delete, and machine grouping plus search/expand state.
+Unit tests cover the `SHWB` single/batch parser, plane 0/1/2 multiplexer, Java keycode mapper, auth/handshake payload encoding, machine-tap session `connectTo`, background abort reconnect, Keychain save/load/delete, machine grouping, mouse/keyboard/terminal/CAD wire frames, and Windows vs macOS Super key mapping.
 
 ## GitHub Actions IPA
 

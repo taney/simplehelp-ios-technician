@@ -14,6 +14,7 @@ struct RemoteCanvasView: UIViewRepresentable {
 
     func updateUIView(_ uiView: RemoteCanvasContainer, context: Context) {
         uiView.session = session
+        uiView.inputMode = session.inputMode
         uiView.updateImage(session.framebufferImage, displaySize: session.selectedDisplay?.logicalBounds.cgSize ?? .zero)
         uiView.updateCursor(session.cursor, visible: session.inputMode == .trackpad)
         if context.coordinator.lastFit != fitToken {
@@ -36,19 +37,29 @@ struct RemoteCanvasView: UIViewRepresentable {
 
 final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     weak var session: SessionClient?
+    var inputMode: SessionInputMode = .trackpad {
+        didSet { applyInputMode() }
+    }
+
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
     private let cursorView = UIView()
     private var displaySize: CGSize = .zero
     private var lastTrackpadPoint: CGPoint?
-    private var trackpadMoved = false
-    private var dragArmed = false
-    private var lastTapTime: TimeInterval = 0
+    private var dragActive = false
     private var wheelAccumulator: CGFloat = 0
+
+    private lazy var oneFingerPan = UIPanGestureRecognizer(target: self, action: #selector(handleOneFingerPan(_:)))
+    private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+    private lazy var twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTap(_:)))
+    private lazy var doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+    private lazy var longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+    private lazy var twoFingerPan = UIPanGestureRecognizer(target: self, action: #selector(handleTwoFingerPan(_:)))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
+        isMultipleTouchEnabled = true
         scrollView.delegate = self
         scrollView.minimumZoomScale = 0.2
         scrollView.maximumZoomScale = 6
@@ -56,6 +67,9 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
         scrollView.bouncesZoom = true
+        scrollView.delaysContentTouches = false
+        scrollView.canCancelContentTouches = true
+        scrollView.panGestureRecognizer.minimumNumberOfTouches = 2
         addSubview(scrollView)
 
         imageView.contentMode = .scaleToFill
@@ -71,11 +85,20 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         cursorView.addSubview(pointer)
         imageView.addSubview(cursorView)
 
-        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        oneFingerPan.maximumNumberOfTouches = 1
+        twoFingerTap.numberOfTouchesRequired = 2
         doubleTap.numberOfTapsRequired = 2
-        addGestureRecognizer(doubleTap)
+        tap.require(toFail: doubleTap)
+        longPress.minimumPressDuration = 0.45
+        twoFingerPan.minimumNumberOfTouches = 2
+        twoFingerPan.maximumNumberOfTouches = 2
 
-        isMultipleTouchEnabled = true
+        for gesture in [oneFingerPan, twoFingerPan, tap, twoFingerTap, doubleTap, longPress] {
+            gesture.delegate = self
+            gesture.cancelsTouchesInView = false
+            scrollView.addGestureRecognizer(gesture)
+        }
+        applyInputMode()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -91,6 +114,10 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        true
+    }
 
     func updateImage(_ image: UIImage?, displaySize: CGSize) {
         imageView.image = image
@@ -120,103 +147,124 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
         centerContent()
     }
 
+    private func applyInputMode() {
+        scrollView.panGestureRecognizer.minimumNumberOfTouches = 2
+        oneFingerPan.isEnabled = true
+    }
+
     private func centerContent() {
         let offsetX = max((scrollView.bounds.width - scrollView.contentSize.width) * 0.5, 0)
         let offsetY = max((scrollView.bounds.height - scrollView.contentSize.height) * 0.5, 0)
         scrollView.contentInset = UIEdgeInsets(top: offsetY, left: offsetX, bottom: 0, right: 0)
     }
 
-    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
-        if abs(scrollView.zoomScale - 1) < 0.05 {
-            zoomToFit()
-        } else {
-            zoomToOneToOne()
-        }
-    }
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+    @objc private func handleOneFingerPan(_ gesture: UIPanGestureRecognizer) {
         guard let session else { return }
-        let all = activeTouches(event)
-        if session.inputMode == .direct, let touch = touches.first {
-            let point = remotePoint(touch)
-            session.sendMouseMove(x: Int(point.x), y: Int(point.y))
-            session.sendMouseButton(down: true, button: SHMsg.buttonLeft, native: 0, x: Int(point.x), y: Int(point.y))
-            return
-        }
-        lastTrackpadPoint = touches.first?.location(in: self)
-        trackpadMoved = false
-        wheelAccumulator = 0
-        if all.count == 1, let touch = touches.first, touch.timestamp - lastTapTime < 0.32 {
-            dragArmed = true
-            let cursor = session.cursor
-            session.sendMouseButton(down: true, button: SHMsg.buttonLeft, native: 0, x: Int(cursor.x), y: Int(cursor.y))
-        }
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let session, let touch = touches.first else { return }
-        if session.inputMode == .direct {
-            let point = remotePoint(touch)
-            session.sendMouseMove(x: Int(point.x), y: Int(point.y))
-            return
-        }
-        let all = activeTouches(event)
-        let point = touch.location(in: self)
-        let previous = lastTrackpadPoint ?? point
-        let dx = point.x - previous.x
-        let dy = point.y - previous.y
-        lastTrackpadPoint = point
-        if hypot(dx, dy) > 2 { trackpadMoved = true }
-        if all.count >= 2 {
-            wheelAccumulator += dy
-            let notches = Int(wheelAccumulator / 20)
-            if notches != 0 {
-                session.sendWheel(notches)
-                wheelAccumulator -= CGFloat(notches) * 20
-            }
-        } else {
-            let next = CGPoint(x: session.cursor.x + dx / max(scrollView.zoomScale, 0.2),
-                               y: session.cursor.y + dy / max(scrollView.zoomScale, 0.2))
-            session.sendMouseMove(x: Int(next.x), y: Int(next.y))
-        }
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let session else { return }
-        let remaining = activeTouches(event)
-        if session.inputMode == .direct, let touch = touches.first {
-            let point = remotePoint(touch)
-            session.sendMouseButton(down: false, button: SHMsg.buttonLeft, native: 0, x: Int(point.x), y: Int(point.y))
-            return
-        }
-        if remaining.isEmpty {
-            if dragArmed {
-                let cursor = session.cursor
-                session.sendMouseButton(down: false, button: SHMsg.buttonLeft, native: 0, x: Int(cursor.x), y: Int(cursor.y))
-                dragArmed = false
-            } else if !trackpadMoved {
-                let cursor = session.cursor
-                let twoFinger = (touches.count >= 2) || ((event?.allTouches?.count ?? 1) >= 2)
-                if twoFinger {
-                    session.sendMouseButton(down: true, button: SHMsg.buttonRight, native: 2, x: Int(cursor.x), y: Int(cursor.y))
-                    session.sendMouseButton(down: false, button: SHMsg.buttonRight, native: 2, x: Int(cursor.x), y: Int(cursor.y))
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                } else {
-                    session.sendMouseButton(down: true, button: SHMsg.buttonLeft, native: 0, x: Int(cursor.x), y: Int(cursor.y))
-                    session.sendMouseButton(down: false, button: SHMsg.buttonLeft, native: 0, x: Int(cursor.x), y: Int(cursor.y))
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    lastTapTime = touches.first?.timestamp ?? 0
+        let point = gesture.location(in: self)
+        switch gesture.state {
+        case .began:
+            lastTrackpadPoint = point
+            wheelAccumulator = 0
+            if inputMode == .direct {
+                let remote = remotePoint(gesture)
+                session.sendMouseMove(x: Int(remote.x), y: Int(remote.y))
+                if dragActive {
+                    session.sendMouseButton(down: true, button: SHMsg.buttonLeft, native: 0, x: Int(remote.x), y: Int(remote.y))
                 }
             }
+        case .changed:
+            if inputMode == .direct {
+                let remote = remotePoint(gesture)
+                session.sendMouseMove(x: Int(remote.x), y: Int(remote.y))
+                return
+            }
+            let previous = lastTrackpadPoint ?? point
+            let dx = point.x - previous.x
+            let dy = point.y - previous.y
+            lastTrackpadPoint = point
+            let next = CGPoint(
+                x: session.cursor.x + dx / max(scrollView.zoomScale, 0.2),
+                y: session.cursor.y + dy / max(scrollView.zoomScale, 0.2)
+            )
+            session.sendMouseMove(x: Int(next.x), y: Int(next.y))
+        case .ended, .cancelled:
+            if dragActive {
+                let target = inputMode == .direct ? remotePoint(gesture) : session.cursor
+                session.sendMouseButton(down: false, button: SHMsg.buttonLeft, native: 0, x: Int(target.x), y: Int(target.y))
+                dragActive = false
+            }
+            lastTrackpadPoint = nil
+        default:
+            break
         }
     }
 
-    private func remotePoint(_ touch: UITouch) -> CGPoint {
-        let point = touch.location(in: imageView)
-        return CGPoint(x: min(max(point.x, 0), displaySize.width), y: min(max(point.y, 0), displaySize.height))
+    @objc private func handleTwoFingerPan(_ gesture: UIPanGestureRecognizer) {
+        guard let session else { return }
+        let translation = gesture.translation(in: self)
+        if gesture.state == .began {
+            wheelAccumulator = 0
+        }
+        wheelAccumulator += translation.y
+        gesture.setTranslation(.zero, in: self)
+        let notches = Int(wheelAccumulator / 20)
+        if notches != 0 {
+            session.sendWheel(notches)
+            wheelAccumulator -= CGFloat(notches) * 20
+        }
     }
 
-    private func activeTouches(_ event: UIEvent?) -> [UITouch] {
-        (event?.allTouches ?? []).filter { $0.phase != .ended && $0.phase != .cancelled }
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        guard let session, gesture.state == .ended, !dragActive else { return }
+        let target = inputMode == .direct ? remotePoint(gesture) : session.cursor
+        click(at: target, button: SHMsg.buttonLeft, native: 0)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    @objc private func handleTwoFingerTap(_ gesture: UITapGestureRecognizer) {
+        guard let session, gesture.state == .ended else { return }
+        let target = inputMode == .direct ? remotePoint(gesture) : session.cursor
+        click(at: target, button: SHMsg.buttonRight, native: 2)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        guard let session, gesture.state == .ended else { return }
+        let target = inputMode == .direct ? remotePoint(gesture) : session.cursor
+        click(at: target, button: SHMsg.buttonLeft, native: 0)
+        click(at: target, button: SHMsg.buttonLeft, native: 0)
+    }
+
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard let session else { return }
+        let target = inputMode == .direct ? remotePoint(gesture) : session.cursor
+        switch gesture.state {
+        case .began:
+            dragActive = true
+            session.sendMouseMove(x: Int(target.x), y: Int(target.y))
+            session.sendMouseButton(down: true, button: SHMsg.buttonLeft, native: 0, x: Int(target.x), y: Int(target.y))
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .changed:
+            session.sendMouseMove(x: Int(target.x), y: Int(target.y))
+        case .ended, .cancelled:
+            session.sendMouseButton(down: false, button: SHMsg.buttonLeft, native: 0, x: Int(target.x), y: Int(target.y))
+            dragActive = false
+        default:
+            break
+        }
+    }
+
+    private func click(at point: CGPoint, button: Int, native: Int) {
+        session?.sendMouseMove(x: Int(point.x), y: Int(point.y))
+        session?.sendMouseButton(down: true, button: button, native: native, x: Int(point.x), y: Int(point.y))
+        session?.sendMouseButton(down: false, button: button, native: native, x: Int(point.x), y: Int(point.y))
+    }
+
+    private func remotePoint(_ gesture: UIGestureRecognizer) -> CGPoint {
+        let point = gesture.location(in: imageView)
+        return CGPoint(
+            x: min(max(point.x, 0), max(displaySize.width - 1, 0)),
+            y: min(max(point.y, 0), max(displaySize.height - 1, 0))
+        )
     }
 }

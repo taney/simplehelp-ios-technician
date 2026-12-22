@@ -5,6 +5,7 @@ struct KeyboardCaptureView: UIViewRepresentable {
     @ObservedObject var session: SessionClient
     @Binding var modifiers: StickyModifiers
     var terminalMode: Bool
+    var wantsFocus: Bool
 
     func makeUIView(context: Context) -> KeyboardResponderView {
         let view = KeyboardResponderView()
@@ -21,6 +22,13 @@ struct KeyboardCaptureView: UIViewRepresentable {
         uiView.modifierMask = modifiers.mask
         context.coordinator.modifiers = modifiers
         context.coordinator.binding = $modifiers
+        if wantsFocus {
+            if !uiView.isFirstResponder {
+                DispatchQueue.main.async { uiView.becomeFirstResponder() }
+            }
+        } else if uiView.isFirstResponder {
+            uiView.resignFirstResponder()
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -65,16 +73,34 @@ final class KeyboardResponderView: UIView, UIKeyInput {
     func insertText(_ text: String) {
         guard let session else { return }
         if terminalMode {
-            session.sendTerminal(text == "\n" ? "\r" : text)
+            if text == "\n" {
+                session.sendTerminal("\r")
+            } else {
+                session.sendTerminal(text)
+            }
+            return
+        }
+        if text == "\n" {
+            session.sendMappedKey(JavaKeyMapper.enter, pressed: true, modifier: modifierMask, andRelease: true)
+            if modifierMask != 0 { onModifierClear?() }
+            return
+        }
+        if text == "\t" {
+            session.sendMappedKey(JavaKeyMapper.tab, pressed: true, modifier: modifierMask, andRelease: true)
+            if modifierMask != 0 { onModifierClear?() }
             return
         }
         if modifierMask != 0, text.count == 1, let character = text.first, let vk = JavaKeyMapper.vk(forCharacter: character) {
             session.sendMappedKey(vk, pressed: true, modifier: modifierMask, andRelease: true)
+            session.releaseLatchedSuperKey()
             onModifierClear?()
             return
         }
         session.sendUnicode(text, modifier: modifierMask)
-        if modifierMask != 0 { onModifierClear?() }
+        if modifierMask != 0 {
+            session.releaseLatchedSuperKey()
+            onModifierClear?()
+        }
     }
 
     func deleteBackward() {

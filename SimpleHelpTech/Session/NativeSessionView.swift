@@ -111,7 +111,7 @@ struct SessionHostView: View {
         ZStack(alignment: .bottom) {
             RemoteCanvasView(session: session, fitToken: fitToken, oneToOneToken: oneToOneToken)
                 .ignoresSafeArea()
-            KeyboardCaptureView(session: session, modifiers: $modifiers, terminalMode: false)
+            KeyboardCaptureView(session: session, modifiers: $modifiers, terminalMode: false, wantsFocus: showKeyboard)
                 .frame(width: 1, height: 1)
                 .opacity(0.02)
             if showKeyboard {
@@ -127,17 +127,34 @@ struct SessionHostView: View {
                 pillButton(session.inputMode == .trackpad ? "Trackpad" : "Touch", session.inputMode == .trackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") {
                     session.inputMode = session.inputMode == .trackpad ? .direct : .trackpad
                 }
-                pillButton("Keys", "keyboard") { showKeyboard.toggle() }
+                pillButton("Keyboard", "keyboard") { showKeyboard.toggle() }
+                pillButton("CAD", "lock.rectangle") {
+                    session.sendCAD()
+                    UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                }
                 pillButton("Fit", "arrow.up.left.and.arrow.down.right") { fitToken += 1 }
                 pillButton("1:1", "1.magnifyingglass") { oneToOneToken += 1 }
                 Menu {
                     Button("Clipboard") { showClipboard = true }
-                    Button("Ctrl+Alt+Del") { session.sendCAD() }
-                    Button(session.showTerminal ? "Show Desktop" : "Terminal") { session.showTerminal.toggle() }
+                    Button("Ctrl+Alt+Del") {
+                        session.sendCAD()
+                        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                    }
+                    Button(session.showTerminal ? "Show Desktop" : "Terminal") {
+                        if session.showTerminal {
+                            session.showTerminal = false
+                        } else {
+                            session.openTerminal()
+                        }
+                    }
                     if wide {
                         Button(session.splitTerminal ? "Exit Split" : "Split Desktop + Terminal") {
                             session.splitTerminal.toggle()
-                            session.showTerminal = session.splitTerminal
+                            if session.splitTerminal {
+                                session.openTerminal()
+                            } else {
+                                session.showTerminal = false
+                            }
                         }
                     }
                     if session.displays.count > 1 {
@@ -174,12 +191,24 @@ struct SessionHostView: View {
                 key("Tab") { session.sendMappedKey(JavaKeyMapper.tab, pressed: true, modifier: modifiers.mask, andRelease: true) }
                 toggle("Ctrl", modifiers.ctrl) { modifiers.ctrl.toggle() }
                 toggle("Alt", modifiers.alt) { modifiers.alt.toggle() }
-                toggle("Cmd/Win", modifiers.meta) { modifiers.meta.toggle() }
+                toggle(session.osKind.superKeyLabel, modifiers.meta) {
+                    if modifiers.meta {
+                        modifiers.meta = false
+                        session.setSuperKeyLatched(false)
+                    } else {
+                        modifiers.meta = true
+                        session.setSuperKeyLatched(true)
+                    }
+                }
                 key("←") { session.sendMappedKey(JavaKeyMapper.left, pressed: true, modifier: modifiers.mask, andRelease: true) }
                 key("↑") { session.sendMappedKey(JavaKeyMapper.up, pressed: true, modifier: modifiers.mask, andRelease: true) }
                 key("↓") { session.sendMappedKey(JavaKeyMapper.down, pressed: true, modifier: modifiers.mask, andRelease: true) }
                 key("→") { session.sendMappedKey(JavaKeyMapper.right, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                key("CAD") { session.sendCAD() }
+                key("CAD") {
+                    session.sendCAD()
+                    UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                }
+                key(session.osKind.superKeyLabel) { session.tapSuperKey() }
                 ForEach(1...12, id: \.self) { index in
                     key("F\(index)") { session.sendMappedKey(111 + index, pressed: true, modifier: modifiers.mask, andRelease: true) }
                 }

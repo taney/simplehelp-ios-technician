@@ -48,6 +48,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     let framebuffer = Framebuffer()
     let terminal = ANSITerminal()
     var cursor = CGPoint(x: 40, y: 40)
+    private var lastMoveLog = Date.distantPast
+    private var terminalStarted = false
+    private var superKeyLatched = false
+
+    var osKind: RemoteOSKind {
+        RemoteOSKind.detect([osName, launch.osHint].joined(separator: " "))
+    }
 
     var selectedDisplay: RemoteDisplay? {
         guard displays.indices.contains(selectedDisplayIndex) else { return displays.first }
@@ -69,6 +76,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         self.keychain = keychain
         self.transportFactory = transportFactory
         self.machineTitle = launch.title
+        self.osName = launch.osHint
         self.rememberedMachinePassword = keychain.readMachinePassword(machineID: launch.targetID) ?? ""
     }
 
@@ -79,6 +87,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         connectionFailed = false
         setupComplete = false
         receivedMachineDetails = false
+        terminalStarted = false
+        superKeyLatched = false
         conv = 0
         pending.removeAll()
         let socket = WebTechSocket(
@@ -129,26 +139,29 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendMouseMove(x: Int, y: Int) {
-        let point = clamp(x: x, y: y)
-        cursor = CGPoint(x: point.x, y: point.y)
-        Task { try? await sendSession(subplane: 0, payload: ["type": SHMsg.mouseMove, "point": ["x": point.x, "y": point.y]]) }
+        let local = clampLocal(x: x, y: y)
+        cursor = CGPoint(x: local.x, y: local.y)
+        let absolute = absolutePoint(local)
+        if Date().timeIntervalSince(lastMoveLog) > 0.25 {
+            lastMoveLog = Date()
+            DiagnosticsLog.shared.log("mouse", "MOVE canvas=\(local.x),\(local.y) remote=\(absolute.x),\(absolute.y)")
+        }
+        Task { try? await sendSession(subplane: 0, payload: SessionMessages.mouseMove(x: absolute.x, y: absolute.y)) }
     }
 
     func sendMouseButton(down: Bool, button: Int, native: Int, x: Int, y: Int) {
-        let point = clamp(x: x, y: y)
-        Task {
-            try? await sendSession(subplane: 0, payload: [
-                "type": down ? SHMsg.mouseDown : SHMsg.mouseUp,
-                "point": ["x": point.x, "y": point.y],
-                "button": button,
-                "nativebutton": native
-            ])
-        }
+        let local = clampLocal(x: x, y: y)
+        cursor = CGPoint(x: local.x, y: local.y)
+        let absolute = absolutePoint(local)
+        let payload = SessionMessages.mouseButton(down: down, button: button, native: native, x: absolute.x, y: absolute.y)
+        DiagnosticsLog.shared.log("mouse", "\(down ? "DOWN" : "UP") button=\(button) nativebutton=\(native) remote=\(absolute.x),\(absolute.y)")
+        Task { try? await sendSession(subplane: 0, payload: payload) }
     }
 
     func sendWheel(_ amount: Int) {
         guard amount != 0 else { return }
-        Task { try? await sendSession(subplane: 0, payload: ["type": SHMsg.mouseWheel, "amount": amount]) }
+        DiagnosticsLog.shared.log("mouse", "WHEEL amount=\(amount)")
+        Task { try? await sendSession(subplane: 0, payload: SessionMessages.mouseWheel(amount)) }
     }
 
     func sendMappedKey(_ vk: Int, pressed: Bool, modifier: Int, andRelease: Bool = false) {
@@ -164,11 +177,45 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     func sendCAD() {
         Task {
-            await sendAsync(command: [
-                "type": SHMsg.requestElevationAndRun,
-                "command": ["type": SHMsg.commandDoControlAltDelete]
-            ])
+            let conv = String(asyncConv)
+            asyncConv += 1
+            let payload = SessionMessages.cad(conv: conv)
+            if let text = try? JSONDict.string(PlaneMultiplexer.wrapSession(subplane: 4, payload: payload)) {
+                note("CAD outbound \(text)")
+            }
+            try? await sendSession(subplane: 4, payload: payload)
         }
+    }
+
+    func tapSuperKey() {
+        let vk = osKind.superKeyCode
+        sendMappedKey(vk, pressed: true, modifier: 0, andRelease: true)
+        superKeyLatched = false
+        note("\(osKind.superKeyLabel) tap javaKeycode=\(vk)")
+    }
+
+    func setSuperKeyLatched(_ latched: Bool) {
+        let vk = osKind.superKeyCode
+        if latched {
+            superKeyLatched = true
+            sendMappedKey(vk, pressed: true, modifier: 0, andRelease: false)
+            note("\(osKind.superKeyLabel) down javaKeycode=\(vk)")
+        } else if superKeyLatched {
+            sendMappedKey(vk, pressed: false, modifier: 0, andRelease: false)
+            superKeyLatched = false
+            note("\(osKind.superKeyLabel) up javaKeycode=\(vk)")
+        }
+    }
+
+    func releaseLatchedSuperKey() {
+        if superKeyLatched {
+            setSuperKeyLatched(false)
+        }
+    }
+
+    func openTerminal() {
+        showTerminal = true
+        startTerminalIfNeeded()
     }
 
     func sendClipboard(paste: Bool) {
@@ -186,25 +233,29 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendTerminal(_ data: String) {
-        Task {
-            try? await sendSession(subplane: 5, payload: [
-                "type": SHMsg.terminalCommand,
-                "terminalNumber": 0,
-                "dataString": data
-            ])
-        }
+        startTerminalIfNeeded()
+        let payload = SessionMessages.terminalCommand(data)
+        note("TERMINAL_COMMAND \(data.debugDescription)")
+        Task { try? await sendSession(subplane: 5, payload: payload) }
     }
 
     func resizeTerminal(rows: Int, cols: Int) {
         terminal.resize(rows: rows, cols: cols)
-        Task {
-            try? await sendSession(subplane: 5, payload: [
-                "type": SHMsg.terminalWinSize,
-                "terminalNumber": 0,
-                "rows": terminal.rows,
-                "cols": terminal.cols
-            ])
+        let payload = SessionMessages.terminalWinSize(rows: terminal.rows, cols: terminal.cols)
+        note("TERMINAL_WIN_SIZE rows=\(terminal.rows) cols=\(terminal.cols)")
+        Task { try? await sendSession(subplane: 5, payload: payload) }
+    }
+
+    func startTerminalIfNeeded() {
+        guard setupComplete else { return }
+        let shell = osKind.terminalShell
+        if !terminalStarted {
+            terminalStarted = true
+            let payload = SessionMessages.terminalNew(shell: shell)
+            note("TERMINAL_NEW shell=\(shell) os=\(osKind.rawValue)")
+            Task { try? await sendSession(subplane: 5, payload: payload) }
         }
+        resizeTerminal(rows: terminal.rows, cols: terminal.cols)
     }
 
     func endSession() {
@@ -378,32 +429,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         note("Session setup complete; requesting screen")
         try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenContinuous, "continuousSend": true])
         releaseModifiers()
-        await requestMachineInfoAndTerminal()
-    }
-
-    private func requestMachineInfoAndTerminal() async {
+        startTerminalIfNeeded()
         await sendAsync(command: ["type": SHMsg.commandGetMachineInfo]) { [weak self] response in
             guard let self else { return }
-            let base = response["os"]["base_type"].string?.uppercased() ?? ""
-            let windows = base.contains("WINDOWS") || self.osName.uppercased().contains("WINDOWS")
-            Task {
-                try? await self.sendSession(subplane: 5, payload: [
-                    "type": SHMsg.terminalNew,
-                    "terminalNumber": 0,
-                    "shell": windows ? 1 : 3
-                ])
-            }
-        }
-        // Fallback if machine-info never returns.
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            if self.terminal.grid.isEmpty == false {
-                let windows = self.osName.uppercased().contains("WIN")
-                try? await self.sendSession(subplane: 5, payload: [
-                    "type": SHMsg.terminalNew,
-                    "terminalNumber": 0,
-                    "shell": windows ? 1 : 3
-                ])
+            if let base = response["os"]["base_type"].string, !base.isEmpty {
+                self.osName = base
+                self.note("Machine info os=\(base)")
             }
         }
     }
@@ -467,10 +498,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func handleAsync(_ payload: JSONValue) {
+        note("ASYNC inbound type=\(payload["type"].int ?? 0) conv=\(payload["conv"].string ?? "")")
         if payload["type"].int == SHMsg.commandSessionInfo || payload["machineTitle"].string != nil {
             machineTitle = payload["machineTitle"].string ?? machineTitle
             hostname = payload["hostname"].string ?? hostname
             osName = payload["osNameWithBitness"].string ?? osName
+            note("SESSION_INFO os=\(osName)")
         }
         if payload["type"].int == SHMsg.waylandCaptureWarning {
             status = "Wayland capture warning"
@@ -484,8 +517,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private var asyncHandlers: [String: (JSONValue) -> Void] = [:]
 
     private func handleTerminal(_ payload: JSONValue) {
-        if payload["type"].int == SHMsg.terminalOutput, let data = payload["data"].string {
-            terminal.feed(data)
+        note("TERMINAL inbound type=\(payload["type"].int ?? 0)")
+        if payload["type"].int == SHMsg.terminalOutput {
+            let data = payload["data"].string ?? payload["dataString"].string ?? ""
+            if !data.isEmpty {
+                terminal.feed(data)
+            }
         }
     }
 
@@ -511,11 +548,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         let conv = String(asyncConv)
         asyncConv += 1
         if let handler { asyncHandlers[conv] = handler }
-        try? await sendSession(subplane: 4, payload: [
-            "type": SHMsg.asyncCommand,
-            "conv": conv,
-            "command": command
-        ])
+        try? await sendSession(subplane: 4, payload: SessionMessages.asyncCommand(conv: conv, command: command))
     }
 
     private func sendSession(subplane: Int, payload: [String: Any]) async throws {
@@ -528,11 +561,16 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
     }
 
-    private func clamp(x: Int, y: Int) -> (x: Int, y: Int) {
+    private func clampLocal(x: Int, y: Int) -> (x: Int, y: Int) {
         guard let display = selectedDisplay else { return (x, y) }
-        let localX = min(max(x, 0), display.logicalBounds.width)
-        let localY = min(max(y, 0), display.logicalBounds.height)
-        return (localX + display.logicalBounds.x, localY + display.logicalBounds.y)
+        let localX = min(max(x, 0), max(display.logicalBounds.width - 1, 0))
+        let localY = min(max(y, 0), max(display.logicalBounds.height - 1, 0))
+        return (localX, localY)
+    }
+
+    private func absolutePoint(_ local: (x: Int, y: Int)) -> (x: Int, y: Int) {
+        guard let display = selectedDisplay else { return local }
+        return (local.x + display.logicalBounds.x, local.y + display.logicalBounds.y)
     }
 
     private func publishFramebuffer() {

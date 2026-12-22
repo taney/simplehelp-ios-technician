@@ -27,7 +27,12 @@ struct NativeTerminalView: View {
                     }
                 }
                 .background(Color.black)
-                .onAppear { session.resizeTerminal(rows: rows, cols: cols) }
+                .onAppear {
+                    session.startTerminalIfNeeded()
+                    session.resizeTerminal(rows: rows, cols: cols)
+                    keyboardVisible = true
+                }
+                .onTapGesture { keyboardVisible = true }
                 .onChange(of: proxy.size) { _, size in
                     let nextCols = max(Int(size.width / (terminal.fontSize * 0.62)), 20)
                     let nextRows = max(Int(size.height / (terminal.fontSize * 1.25)), 8)
@@ -50,7 +55,16 @@ struct NativeTerminalView: View {
             .padding(8)
             .background(.ultraThinMaterial)
         }
-        .background(KeyboardCaptureView(session: session, modifiers: .constant(StickyModifiers()), terminalMode: true).opacity(0.01))
+        .background(
+            KeyboardCaptureView(
+                session: session,
+                modifiers: .constant(StickyModifiers()),
+                terminalMode: true,
+                wantsFocus: keyboardVisible
+            )
+            .opacity(0.01)
+        )
+        .onAppear { keyboardVisible = true }
     }
 
     private func termKey(_ title: String, action: @escaping () -> Void) -> some View {

@@ -149,14 +149,14 @@ final class AppModel {
 
     func connect(to machine: RemoteMachine) {
         if machine.online {
-            openSession(targetID: machine.machineID, title: machine.displayName)
+            openSession(targetID: machine.machineID, title: machine.displayName, osHint: machine.os)
         } else {
             DiagnosticsLog.shared.log("session", "Machine \(machine.displayName) is offline; showing details only")
         }
     }
 
-    func openSession(targetID: String, title: String) {
-        let launch = SessionLaunch(targetID: targetID, title: title)
+    func openSession(targetID: String, title: String, osHint: String = "") {
+        let launch = SessionLaunch(targetID: targetID, title: title, osHint: osHint)
         DiagnosticsLog.shared.log("session", "Opening session UI for \(title) id=\(targetID)")
         sessionLaunch = launch
         if let index = localSessions.firstIndex(where: { $0.targetID == targetID }) {
