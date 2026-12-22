@@ -168,6 +168,7 @@ If these repository secrets are present, the workflow also builds and attaches a
 - Restart Machine asks for confirmation, sends `COMMAND_REBOOT`, and offers a Terminal fallback if the WebTech bridge does not acknowledge it.
 - In-session File Transfer can browse, download, and upload, and documents that WebTech does not open the Desktop FTP plane.
 - Up to four live sessions stay connected, with a HUD switcher and an Open Sessions banner on Machines.
+- Direct finger taps send a left click only. Right click stays on two-finger tap and hardware pointer secondary click. Mouse move, down, and up are sent in that order.
 
 ### v2.0.15
 - Console Toolbox can run a tool on multiple machines with a checklist, Select All Online, Clear, Include Offline, search, and a sticky Run bar.

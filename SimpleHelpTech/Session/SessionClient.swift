@@ -60,6 +60,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     let framebuffer = Framebuffer()
     let terminal = ANSITerminal()
     let viewportMemory = MonitorViewportMemory()
+    private let mouseSender = MouseSendSerializer()
     private var lastMoveLog = Date.distantPast
     private var lastFramebufferPublish = Date.distantPast
     private var pendingFramebufferPublish = false
@@ -204,7 +205,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             lastMoveLog = Date()
             logMouse("MOVE", payload: payload, localX: mapped.localX, localY: mapped.localY)
         }
-        Task { try? await sendSession(subplane: 0, payload: payload) }
+        enqueueMouse(payload)
     }
 
     func sendMouseButton(down: Bool, button: Int, native: Int, x: Int, y: Int) {
@@ -216,14 +217,20 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         performance.noteInput()
         let payload = SessionMessages.mouseButton(down: down, button: button, native: native, x: mapped.remoteX, y: mapped.remoteY)
         logMouse(down ? "DOWN" : "UP", payload: payload, localX: mapped.localX, localY: mapped.localY)
-        Task { try? await sendSession(subplane: 0, payload: payload) }
+        enqueueMouse(payload)
     }
 
     func sendWheel(_ amount: Int) {
         guard amount != 0 else { return }
         DiagnosticsLog.shared.log("mouse", "WHEEL amount=\(amount)")
         performance.noteInput()
-        Task { try? await sendSession(subplane: 0, payload: SessionMessages.mouseWheel(amount)) }
+        enqueueMouse(SessionMessages.mouseWheel(amount))
+    }
+
+    private func enqueueMouse(_ payload: [String: Any]) {
+        mouseSender.enqueue { [weak self] in
+            try? await self?.sendSession(subplane: 0, payload: payload)
+        }
     }
 
     func sendMappedKey(_ vk: Int, pressed: Bool, modifier: Int, andRelease: Bool = false) {
