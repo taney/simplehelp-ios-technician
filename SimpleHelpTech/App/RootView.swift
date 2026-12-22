@@ -14,6 +14,7 @@ struct RootView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(.systemBackground))
         .fullScreenCover(item: Binding(
             get: { model.sessionLaunch },
             set: { newValue in

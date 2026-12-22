@@ -57,7 +57,7 @@ Unit tests cover the `SHWB` single/batch parser, plane 0/1/2 multiplexer, Java k
 
 Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml)
 
-On `macos-latest` the workflow:
+On the `xcode-27` runner the workflow selects Xcode 27.1 / `iphoneos27.1` so iPhone Duo can use native full-screen instead of the compatibility window:
 
 1. Installs XcodeGen and generates `SimpleHelpTech.xcodeproj`.
 2. Runs the unit tests on an iPhone simulator.

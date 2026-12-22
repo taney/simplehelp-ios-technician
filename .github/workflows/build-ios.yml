@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -23,9 +23,29 @@ jobs:
 
       - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode.app
+          set -euo pipefail
+          if [ -d /Applications/Xcode_27.1.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app
+          else
+            XCODE_27="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [ -n "${XCODE_27}" ]; then
+              sudo xcode-select -s "${XCODE_27}"
+            else
+              echo "Xcode 27.x not found in /Applications; using the runner default."
+              ls -d /Applications/Xcode*.app || true
+            fi
+          fi
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iphoneos SDK ${SDK_VERSION}"
+          echo "Selected $(xcode-select -p)"
+          case "${SDK_VERSION}" in
+            27.1*) ;;
+            *)
+              echo "Expected iphoneos27.1 SDK for native iPhone Duo full-screen, got ${SDK_VERSION}"
+              exit 1
+              ;;
+          esac
 
       - name: Install XcodeGen
         run: brew install xcodegen

@@ -5,6 +5,7 @@ struct RemoteCanvasView: UIViewRepresentable {
     @ObservedObject var session: SessionClient
     var fitToken: Int
     var oneToOneToken: Int
+    @Environment(\.displayScale) private var displayScale
 
     func makeUIView(context: Context) -> RemoteCanvasContainer {
         let view = RemoteCanvasContainer()
@@ -15,6 +16,7 @@ struct RemoteCanvasView: UIViewRepresentable {
     func updateUIView(_ uiView: RemoteCanvasContainer, context: Context) {
         uiView.session = session
         uiView.inputMode = session.inputMode
+        uiView.displayScale = displayScale
         uiView.updateImage(session.framebufferImage, displaySize: session.selectedDisplay?.logicalBounds.cgSize ?? .zero)
         uiView.updateCursor(session.cursor, visible: session.inputMode == .trackpad)
         if context.coordinator.lastFit != fitToken {
@@ -37,9 +39,11 @@ struct RemoteCanvasView: UIViewRepresentable {
 
 final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     weak var session: SessionClient?
+    var displayScale: CGFloat = 2
     var inputMode: SessionInputMode = .trackpad {
         didSet { applyInputMode() }
     }
+    private var lastLayoutSize: CGSize = .zero
 
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
@@ -106,10 +110,16 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
     override func layoutSubviews() {
         super.layoutSubviews()
         scrollView.frame = bounds
+        imageView.contentScaleFactor = displayScale
         if displaySize != .zero, imageView.bounds.size != displaySize {
             imageView.frame = CGRect(origin: .zero, size: displaySize)
             scrollView.contentSize = displaySize
-            zoomToFit()
+        }
+        if bounds.size != lastLayoutSize {
+            lastLayoutSize = bounds.size
+            if displaySize != .zero {
+                zoomToFit()
+            }
         }
     }
 
