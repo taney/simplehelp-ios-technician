@@ -336,7 +336,10 @@ struct SessionHostView: View {
                             }
                         }
                         ForEach(session.monitorChoices, id: \.storageKey) { choice in
-                            Button(choice.pillTitle) { session.selectMonitor(choice) }
+                            Button(monitorMenuTitle(choice)) {
+                                bumpHUD()
+                                session.selectMonitor(choice)
+                            }
                         }
                         if session.displays.count <= 1 {
                             Button("Refresh Displays") { session.refreshDisplays() }
@@ -501,25 +504,36 @@ struct SessionHostView: View {
             if session.displays.count > 1 {
                 ForEach(session.monitorChoices, id: \.storageKey) { choice in
                     Button {
+                        bumpHUD()
                         session.selectMonitor(choice)
                     } label: {
                         if session.monitorChoice == choice {
-                            Label(choice.pillTitle, systemImage: "checkmark")
+                            Label(monitorMenuTitle(choice), systemImage: "checkmark")
                         } else {
-                            Text(choice.pillTitle)
+                            Text(monitorMenuTitle(choice))
                         }
                     }
                 }
             } else if let display = session.displays.first {
                 Text(display.title)
-                Button("Refresh Displays") { session.refreshDisplays() }
+                Button("Refresh Displays") {
+                    bumpHUD()
+                    session.refreshDisplays()
+                }
             } else {
                 Text("No displays reported yet")
-                Button("Refresh Displays") { session.refreshDisplays() }
+                Button("Refresh Displays") {
+                    bumpHUD()
+                    session.refreshDisplays()
+                }
             }
         } label: {
-            Label(monitorSwitcherTitle, systemImage: "display.2")
-                .font(.caption.weight(.semibold))
+            HStack(spacing: 4) {
+                Image(systemName: "display.2")
+                Text(monitorSwitcherTitle)
+                    .lineLimit(1)
+            }
+            .font(.caption.weight(.semibold))
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
@@ -528,12 +542,16 @@ struct SessionHostView: View {
 
     private var monitorSwitcherTitle: String {
         if session.displays.count > 1 {
-            return session.monitorChoice.pillTitle
+            return session.monitorChoice == .all ? "All" : session.monitorChoice.pillTitle
         }
         if let display = session.displays.first {
             return "Monitor 1 \(display.logicalBounds.width)×\(display.logicalBounds.height)"
         }
         return "Monitor 1"
+    }
+
+    private func monitorMenuTitle(_ choice: MonitorChoice) -> String {
+        DisplayGeometry.display(for: choice, in: session.displays)?.title ?? choice.pillTitle
     }
 
     private var qualitySwitcher: some View {

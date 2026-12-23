@@ -32,6 +32,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     @Published var displays: [RemoteDisplay] = []
     @Published var selectedDisplayIndex = 0
     @Published var monitorChoice: MonitorChoice = .display(0)
+    @Published var monitorSwitchGeneration = 0
     @Published var quality: SessionQuality = SessionQuality.load()
     @Published var performance = SessionPerformance()
     @Published var framebufferImage: UIImage?
@@ -191,14 +192,21 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         if case .display(let index) = resolved {
             selectedDisplayIndex = index
         }
+        if case .all = resolved {
+            selectedDisplayIndex = DisplayGeometry.allMonitorsIndex
+        }
         guard let display = selectedDisplay else { return }
-        framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height)
+        monitorSwitchGeneration += 1
+        framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height, clear: true)
         cursor = CGPoint(x: 40, y: 40)
         publishFramebuffer(force: true)
         note("Monitor \(resolved.pillTitle) grab=\(display.logicalBounds.width)x\(display.logicalBounds.height) origin=\(display.logicalBounds.x),\(display.logicalBounds.y)")
+        let generation = monitorSwitchGeneration
         Task {
-            await requestGrab()
-            try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenForceResendAll])
+            for payload in DisplayGeometry.monitorSwitchPayloads(for: display, quality: quality) {
+                guard generation == monitorSwitchGeneration else { return }
+                try? await sendSession(subplane: 1, payload: payload)
+            }
         }
     }
 
@@ -837,8 +845,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             guard let display = selectedDisplay else { return }
             for tile in frame.tiles {
                 let scale = DisplayGeometry.scaleFactor(forTileX: tile.x, y: tile.y, displays: displays, fallback: display)
-                framebuffer.draw(tile: tile, display: display, scaleFactor: scale)
-                DiagnosticsLog.shared.tilesDrawn += 1
+                if framebuffer.draw(tile: tile, display: display, scaleFactor: scale) {
+                    DiagnosticsLog.shared.tilesDrawn += 1
+                }
             }
             publishFramebuffer()
         } catch {
@@ -856,9 +865,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
         guard !png.isEmpty else { return }
         let scale = DisplayGeometry.scaleFactor(forTileX: x, y: y, displays: displays, fallback: display)
-        framebuffer.draw(tile: ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display, scaleFactor: scale)
-        DiagnosticsLog.shared.tilesDrawn += 1
-        publishFramebuffer()
+        if framebuffer.draw(tile: ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display, scaleFactor: scale) {
+            DiagnosticsLog.shared.tilesDrawn += 1
+            publishFramebuffer()
+        }
     }
 
     private func handleClipboard(_ payload: JSONValue) {

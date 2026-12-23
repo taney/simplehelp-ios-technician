@@ -31,14 +31,14 @@ struct RemoteCanvasView: UIViewRepresentable {
                 session.viewportMemory.save(choice, viewport: uiView.currentViewport())
             }
             context.coordinator.lastMonitorKey = monitorKey
-            uiView.updateImage(session.framebufferImage, displaySize: displaySize, resetViewport: false)
+            uiView.updateImage(session.framebufferImage, displaySize: displaySize, resetViewport: true)
             if let saved = session.viewportMemory.restore(session.monitorChoice) {
                 uiView.applyViewport(saved)
             } else {
                 uiView.zoomToFit()
             }
         } else {
-            uiView.updateImage(session.framebufferImage, displaySize: displaySize, resetViewport: true)
+            uiView.updateImage(session.framebufferImage, displaySize: displaySize, resetViewport: false)
         }
         uiView.updateCursor(session.cursor, visible: session.inputMode == .trackpad || uiView.pointerHovering)
         if context.coordinator.lastFit != fitToken {
@@ -176,7 +176,7 @@ final class RemoteCanvasContainer: UIView, UIScrollViewDelegate, UIGestureRecogn
 
     func updateImage(_ image: UIImage?, displaySize: CGSize, resetViewport: Bool = true) {
         imageView.image = image
-        if displaySize.width > 1, displaySize.height > 1, displaySize != self.displaySize {
+        if displaySize.width > 1, displaySize.height > 1, displaySize != self.displaySize || resetViewport {
             self.displaySize = displaySize
             imageView.frame = CGRect(origin: .zero, size: displaySize)
             scrollView.contentSize = displaySize

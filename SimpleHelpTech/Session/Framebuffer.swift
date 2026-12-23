@@ -8,38 +8,51 @@ final class Framebuffer {
     private var context: CGContext?
     private(set) var image: CGImage?
 
-    func resize(width: Int, height: Int) {
+    func resize(width: Int, height: Int, clear: Bool = false) {
         let w = max(width, 1)
         let h = max(height, 1)
-        guard w != self.width || h != self.height || context == nil else { return }
+        let sizeChanged = w != self.width || h != self.height || context == nil
+        guard sizeChanged || clear else { return }
         self.width = w
         self.height = h
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        context = CGContext(
-            data: nil,
-            width: w,
-            height: h,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )
-        context?.setFillColor(UIColor.black.cgColor)
-        context?.fill(CGRect(x: 0, y: 0, width: w, height: h))
-        image = context?.makeImage()
+        if sizeChanged {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            context = CGContext(
+                data: nil,
+                width: w,
+                height: h,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        }
+        clearCanvas()
     }
 
-    func draw(tile: ScreenTile, display: RemoteDisplay, scaleFactor: CGFloat? = nil) {
+    func clearCanvas() {
         guard let context else { return }
-        guard let image = UIImage(data: tile.pngData)?.cgImage else { return }
+        context.setFillColor(UIColor.black.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        image = context.makeImage()
+    }
+
+    @discardableResult
+    func draw(tile: ScreenTile, display: RemoteDisplay, scaleFactor: CGFloat? = nil) -> Bool {
+        guard let context else { return false }
+        guard let image = UIImage(data: tile.pngData)?.cgImage else { return false }
         let scale = max(scaleFactor ?? display.scaleFactor, 0.01)
         let destWidth = CGFloat(image.width) / scale
         let destHeight = CGFloat(image.height) / scale
         let destX = CGFloat(tile.x - display.logicalBounds.x)
         // CGContext origin is bottom-left; remote tiles use top-left.
         let destY = CGFloat(height) - CGFloat(tile.y - display.logicalBounds.y) - destHeight
+        let tileRect = CGRect(x: destX, y: destY, width: destWidth, height: destHeight)
+        let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+        guard tileRect.intersects(canvas) else { return false }
         context.interpolationQuality = .none
-        context.draw(image, in: CGRect(x: destX, y: destY, width: destWidth, height: destHeight))
+        context.draw(image, in: tileRect)
         self.image = context.makeImage()
+        return true
     }
 }

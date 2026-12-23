@@ -216,6 +216,20 @@ enum DisplayGeometry {
         return max(fallback.scaleFactor, 0.01)
     }
 
+    static func monitorSwitchPayloads(for display: RemoteDisplay, quality: SessionQuality) -> [[String: Any]] {
+        [
+            grabPayload(for: display, quality: quality),
+            ["type": SHMsg.screenContinuous, "continuousSend": true],
+            ["type": SHMsg.screenForceResendAll]
+        ]
+    }
+
+    static func tileIntersects(_ tileX: Int, y tileY: Int, width: Int, height: Int, display: RemoteDisplay) -> Bool {
+        let tile = DisplayBounds(x: tileX, y: tileY, width: max(width, 1), height: max(height, 1))
+        let bounds = display.logicalBounds
+        return tile.x < bounds.maxX && tile.maxX > bounds.x && tile.y < bounds.maxY && tile.maxY > bounds.y
+    }
+
     static func grabPayload(for display: RemoteDisplay, quality: SessionQuality) -> [String: Any] {
         [
             "type": SHMsg.screenGrab,

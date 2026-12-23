@@ -23,12 +23,13 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.4`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.5`**
 
 ---
 
-## Highlights in `v2.1.4`
+## Highlights in `v2.1.5`
 
+- **Monitor Switching Redraws the Canvas** — Choosing Monitor 1, Monitor 2, or All clears the previous desktop, requests that display’s grab area, and fits the viewport. The Monitor button keeps its label, and the menu shows each display’s resolution.
 - **View-Only Mode** — Start a session view-only from the machine list, Machine Detail, or Settings. The session toolbar can lock or unlock control, and view-only blocks remote mouse, keyboard, shortcut, Ctrl+Alt+Del, and paste input while pan, zoom, and monitor switching stay available.
 - **Always-Visible Monitor Switcher** — The Monitor control stays on the session toolbar even when SimpleHelp reports one display, shows the detected resolution, and can refresh the display list.
 - **Stable Machine List While Scrolling** — Live SimpleHelp machine events update a silent background store. The Machines list redraws only when a visible row changes, waits until scrolling stops, and restores the last cached fleet for that server on launch.
@@ -193,6 +194,10 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.5
+- Monitor switching clears the previous desktop, requests the selected grab area, and fits the canvas for Monitor 1, Monitor 2, and All.
+- The Monitor button keeps a visible label, and the menu lists each display with its resolution.
 
 ### v2.1.4
 - View-Only mode can be chosen before connecting, toggled during a session, and enabled by default in Settings.
