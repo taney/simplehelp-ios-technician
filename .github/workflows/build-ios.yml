@@ -99,6 +99,14 @@ jobs:
               -derivedDataPath DerivedDataTests \
               build-for-testing
 
+      - name: Boot simulator
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          xcrun simctl boot "${SIM_ID}" || true
+          python3 scripts/xcodebuild_watchdog.py 240 boot-simulator.log \
+            xcrun simctl bootstatus "${SIM_ID}" -b
+
       - name: Run unit tests
         timeout-minutes: 14
         run: |
@@ -124,6 +132,7 @@ jobs:
           path: |
             test.log
             build-for-testing.log
+            boot-simulator.log
           if-no-files-found: warn
 
       - name: Build unsigned Release app
