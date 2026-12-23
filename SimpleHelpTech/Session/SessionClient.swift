@@ -112,6 +112,17 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         self.rememberedMachinePassword = keychain.readMachinePassword(machineID: launch.targetID) ?? ""
         self.quality = SessionQuality.load()
         self.isViewOnly = launch.viewOnly
+        DiagnosticsLog.shared.log(
+            "input",
+            "Session start viewOnly=\(launch.viewOnly)",
+            severity: .info,
+            details: "target=\(launch.targetID)"
+        )
+    }
+
+    func applyLaunchViewOnly(_ enabled: Bool) {
+        guard isViewOnly != enabled else { return }
+        setViewOnly(enabled)
     }
 
     func setViewOnly(_ enabled: Bool) {
@@ -140,8 +151,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private var localTilesSinceSwitch = 0
     private var lastTileLog = "none"
 
+    private var releasingStartupModifiers = false
+
     private func allowsRemoteInput(_ kind: RemoteInputKind) -> Bool {
         let blocked = ViewOnlyPolicy.blocks(kind, viewOnly: isViewOnly)
+        if blocked, releasingStartupModifiers {
+            return false
+        }
         if blocked, Date().timeIntervalSince(lastSuppressionLog) > 1 {
             lastSuppressionLog = Date()
             DiagnosticsLog.shared.log(
@@ -231,6 +247,16 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             selectedDisplayIndex = DisplayGeometry.allMonitorsIndex
         }
         guard let display = selectedDisplay else { return }
+        guard socket != nil, !connectionFailed else {
+            connectionFailed = true
+            status = "Disconnected. Tap Reconnect."
+            DiagnosticsLog.shared.warning(
+                "monitor",
+                "Monitor switch ignored because the session socket is disconnected",
+                details: "target=\(resolved.pillTitle)"
+            )
+            return
+        }
         monitorSwitchGeneration += 1
         tilesDrawnSinceSwitch = 0
         tilesDroppedSinceSwitch = 0
@@ -724,7 +750,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             self.status = detail
             if (state == .closed || state == .failed) && !self.userEnded {
                 self.connectionFailed = true
-                self.status = "Session connection failed: \(detail)"
+                self.status = "Disconnected. Tap Reconnect."
+                DiagnosticsLog.shared.warning("session", "Session socket closed unexpectedly", details: detail)
             }
         }
     }
@@ -1072,6 +1099,17 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func releaseModifiers() {
+        releasingStartupModifiers = true
+        defer { releasingStartupModifiers = false }
+        if isViewOnly {
+            DiagnosticsLog.shared.log(
+                "input",
+                "Skipped startup modifier release while View-Only is on",
+                severity: .info,
+                details: "monitor=\(monitorChoice.pillTitle)"
+            )
+            return
+        }
         for vk in [JavaKeyMapper.shift, JavaKeyMapper.control, JavaKeyMapper.alt, JavaKeyMapper.meta, JavaKeyMapper.windows] {
             sendMappedKey(vk, pressed: false, modifier: 0)
         }

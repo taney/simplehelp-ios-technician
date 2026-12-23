@@ -56,8 +56,8 @@ struct SettingsView: View {
                 }
             }
             Section("Remote Sessions") {
-                Toggle("Connect in View-Only Mode by Default", isOn: $connectViewOnlyByDefault)
-                Text("New sessions start in View-Only mode. You can unlock control from the session toolbar.")
+                Toggle("Always start sessions in View-Only mode", isOn: $connectViewOnlyByDefault)
+                Text("Off by default. New sessions start with control unless you turn this on or choose Connect View-Only.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

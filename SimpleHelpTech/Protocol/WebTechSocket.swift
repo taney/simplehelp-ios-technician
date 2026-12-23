@@ -81,6 +81,7 @@ final class WebTechSocket {
                 self.setState(.failed, "didComplete error=\(self.describe(error))")
             } else {
                 self.log("didComplete error=none")
+                self.setState(.closed, "didComplete error=none")
             }
         }
         self.transport = transport

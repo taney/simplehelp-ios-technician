@@ -5,6 +5,11 @@ enum WebSocketIncoming {
     case data(Data)
 }
 
+enum WebSocketMessageLimit {
+    /// URLSession defaults to 1 MB. Multi-monitor screen frames exceed that and abort the socket.
+    static let bytes = 64 * 1024 * 1024
+}
+
 protocol WebSocketTransporting: AnyObject {
     var onOpen: ((String?) -> Void)? { get set }
     var onClose: ((Int, String) -> Void)? { get set }
@@ -34,8 +39,14 @@ final class URLSessionWebSocketTransport: NSObject, WebSocketTransporting, URLSe
         let session = CookieSession.makeWebSocketSession(delegate: self)
         self.session = session
         let task = session.webSocketTask(with: request)
+        Self.configure(task)
         self.task = task
+        DiagnosticsLog.shared.log("ws", "WebSocket maximumMessageSize=\(task.maximumMessageSize)")
         task.resume()
+    }
+
+    static func configure(_ task: URLSessionWebSocketTask) {
+        task.maximumMessageSize = WebSocketMessageLimit.bytes
     }
 
     func send(text: String) async throws {

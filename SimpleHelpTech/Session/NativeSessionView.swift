@@ -66,6 +66,7 @@ struct SessionHostView: View {
     @State private var showFileTransfer = false
     @State private var confirmRestart = false
     @State private var showSessionMenu = false
+    @State private var sessionAppearedAt = Date.distantPast
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -107,6 +108,22 @@ struct SessionHostView: View {
                 .padding(.horizontal, 10)
                 .zIndex(10)
             }
+            .overlay(alignment: .bottom) {
+                if session.connectionFailed {
+                    VStack(spacing: 8) {
+                        Text("Disconnected")
+                            .font(.headline)
+                        Text(session.status)
+                            .font(.caption)
+                            .multilineTextAlignment(.center)
+                        Button("Reconnect") { session.connect() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    .padding(16)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(.bottom, 28)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 SessionTelemetryOverlay(live: session.live, statusCaption: statusCaption)
                     .padding(.top, toolbarExpanded ? 58 : 52)
@@ -119,7 +136,7 @@ struct SessionHostView: View {
                     Button {
                         confirmUnlockViewOnly = true
                     } label: {
-                        Label("View-Only", systemImage: "eye.fill")
+                        Label("View-Only · Tap to take control", systemImage: "eye.fill")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
@@ -138,6 +155,7 @@ struct SessionHostView: View {
             }
         }
         .statusBarHidden(true)
+        .onAppear { sessionAppearedAt = Date() }
         .sheet(isPresented: $showClipboard) {
             ClipboardVaultSheet(session: session) {
                 showClipboard = false
@@ -443,6 +461,14 @@ struct SessionHostView: View {
         case .viewOnly:
             Button {
                 bumpHUD()
+                if Date().timeIntervalSince(sessionAppearedAt) < 1.2 {
+                    DiagnosticsLog.shared.log(
+                        "input",
+                        "Ignored View-Only toggle immediately after the session opened",
+                        severity: .warning
+                    )
+                    return
+                }
                 session.setViewOnly(!session.isViewOnly)
             } label: {
                 Label(session.isViewOnly ? "View-Only" : "Control", systemImage: session.isViewOnly ? "eye.fill" : "eye")
@@ -614,7 +640,7 @@ struct SessionHostView: View {
             }
             HStack {
                 if session.connectionFailed {
-                    Button("Retry") { session.connect() }
+                    Button("Reconnect") { session.connect() }
                         .buttonStyle(.borderedProminent)
                 }
                 Button("Close") {
@@ -753,12 +779,16 @@ private struct SessionConnectingOverlay: View {
                 if !session.connectionFailed {
                     ProgressView()
                 }
-                Text(session.connectionFailed ? "Could not connect" : "Connecting to \(session.launch.title)…")
+                Text(session.connectionFailed ? "Disconnected" : "Connecting to \(session.launch.title)…")
                     .font(.headline)
                 Text(session.status)
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
+                if session.connectionFailed {
+                    Button("Reconnect") { session.connect() }
+                        .buttonStyle(.borderedProminent)
+                }
             }
             .padding(18)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))

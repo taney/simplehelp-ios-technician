@@ -186,6 +186,7 @@ final class AppModel {
 
     func sessionClient(for launch: SessionLaunch) -> SessionClient {
         if let existing = liveSessions[launch.targetID] {
+            existing.applyLaunchViewOnly(launch.viewOnly)
             return existing
         }
         let session = SessionClient(

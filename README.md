@@ -23,12 +23,15 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.8`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.9`**
 
 ---
 
-## Highlights in `v2.1.8`
+## Highlights in `v2.1.9`
 
+- **Large Screen Frames Stay Connected** — Session and console WebSockets accept messages up to 64 MB, so multi-monitor frames no longer abort the connection with “Message too long.”
+- **Reconnect After a Dropped Session** — An unexpected socket close shows Disconnected and a Reconnect button instead of leaving a black screen.
+- **View-Only Stays Off Unless Chosen** — New sessions start with control. View-Only turns on only from Connect View-Only, the session toolbar, or the opt-in setting, and an active View-Only session shows “View-Only · Tap to take control.”
 - **Copy All Diagnostic Logs** — Settings and the in-session menu can copy or share a timestamped diagnostic log. The log keeps the last 3,000 events on disk, includes app, device, screen, and server details, and strips passwords, tokens, and auth headers.
 - **Stacked Monitor Switching** — Monitor 2 and All Monitors place tiles for both positive and negative vertical origins, pointer drags use that same origin, and a monitor switch resends the grab if no frame arrives.
 - **Stable Session Menu** — The session menu is a sheet with Disconnect pinned at the top, and live video frames no longer rebuild it or snap its scroll position.
@@ -199,6 +202,11 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.9
+- WebSocket messages up to 64 MB no longer drop multi-monitor sessions.
+- An unexpected disconnect shows a Reconnect button.
+- New sessions start with control unless View-Only was explicitly chosen.
 
 ### v2.1.8
 - Settings and the remote-session menu can copy or share diagnostic logs.
