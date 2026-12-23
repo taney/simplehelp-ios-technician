@@ -100,13 +100,13 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ## Download, Sign & Sideload
 
-### Latest Build: `v2.1.3` (build `86`)
+### Latest Build: `v2.1.5` (build `93`)
 
 | Build | Download | Size |
 | --- | --- | --- |
-| **v2.1.3 · build 86** (Xcode 27.1, 96/96 unit tests passed) | [**SimpleHelpTech-v2.1.3-b86-unsigned.ipa**](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.3-b86/SimpleHelpTech-v2.1.3-b86-unsigned.ipa) | 3,334,641 bytes |
+| **v2.1.5 · build 93** (Xcode 27.1, 105/105 unit tests passed) | [**SimpleHelpTech-v2.1.5-b93-unsigned.ipa**](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.5-b93/SimpleHelpTech-v2.1.5-b93-unsigned.ipa) | 3,370,026 bytes |
 
-Release page: [v2.1.3-b86](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.3-b86) · All builds: [Releases](https://github.com/taney/simplehelp-ios-technician/releases)
+Release page: [v2.1.5-b93](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.5-b93) · All builds: [Releases](https://github.com/taney/simplehelp-ios-technician/releases)
 
 Every successful push build publishes a [GitHub Release](https://github.com/taney/simplehelp-ios-technician/releases) tagged `v<version>-b<build>` with raw **`.ipa`** files attached directly (no zip wrapper):
 
@@ -115,14 +115,14 @@ Every successful push build publishes a [GitHub Release](https://github.com/tane
 
 ### Install on iPhone / iPhone Duo
 
-1. On your device, download [SimpleHelpTech-v2.1.3-b86-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.3-b86/SimpleHelpTech-v2.1.3-b86-unsigned.ipa) directly (or pick any build from [Releases](https://github.com/taney/simplehelp-ios-technician/releases)).
+1. On your device, download [SimpleHelpTech-v2.1.5-b93-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.5-b93/SimpleHelpTech-v2.1.5-b93-unsigned.ipa) directly (or pick any build from [Releases](https://github.com/taney/simplehelp-ios-technician/releases)).
 2. Sign and install using **ArcticSign**, **AltStore**, **SideStore**, **Sideloadly**, or **Apple Configurator**.
 3. Launch the app, confirm your SimpleHelp server URL, and sign in with your technician credentials.
 
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.3-b86-unsigned.ipa
+unzip SimpleHelpTech-v2.1.5-b93-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -195,7 +195,8 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 
 ## Changelog
 
-### v2.1.5
+### v2.1.5 (build 93)
+- **Download:** [SimpleHelpTech-v2.1.5-b93-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.5-b93/SimpleHelpTech-v2.1.5-b93-unsigned.ipa) · [Release page](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.5-b93)
 - Monitor switching clears the previous desktop, requests the selected grab area, and fits the canvas for Monitor 1, Monitor 2, and All.
 - The Monitor button keeps a visible label, and the menu lists each display with its resolution.
 
