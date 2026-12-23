@@ -215,6 +215,7 @@ jobs:
         run: xcodegen generate
 
       - name: Run unit tests
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           SIM_ID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')"
@@ -228,7 +229,9 @@ jobs:
             -scheme SimpleHelpTech \
             -destination "id=${SIM_ID}" \
             -derivedDataPath DerivedDataTests \
-            test
+            test \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 60
 
       - name: Build unsigned Release app
         run: |
