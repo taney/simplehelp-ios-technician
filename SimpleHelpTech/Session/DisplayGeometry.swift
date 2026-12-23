@@ -8,6 +8,13 @@ struct DisplayBounds: Equatable {
     var height: Int
 
     var cgSize: CGSize { CGSize(width: width, height: height) }
+
+    var maxX: Int { x + width }
+    var maxY: Int { y + height }
+
+    func contains(x tileX: Int, y tileY: Int) -> Bool {
+        tileX >= x && tileY >= y && tileX < maxX && tileY < maxY
+    }
 }
 
 struct RemoteDisplay: Equatable, Identifiable {
@@ -24,11 +31,76 @@ struct RemoteDisplay: Equatable, Identifiable {
     }
 
     var title: String {
-        "Display \(index + 1) (\(logicalBounds.width)×\(logicalBounds.height))"
+        if index < 0 {
+            return "All Monitors (\(logicalBounds.width)×\(logicalBounds.height))"
+        }
+        return "Monitor \(index + 1) (\(logicalBounds.width)×\(logicalBounds.height))"
+    }
+
+    var shortTitle: String {
+        index < 0 ? "All" : "Monitor \(index + 1)"
+    }
+}
+
+enum MonitorChoice: Equatable, Hashable {
+    case display(Int)
+    case all
+
+    var storageKey: String {
+        switch self {
+        case .display(let index): return "display-\(index)"
+        case .all: return "all"
+        }
+    }
+
+    var pillTitle: String {
+        switch self {
+        case .display(let index): return "Monitor \(index + 1)"
+        case .all: return "All"
+        }
+    }
+
+    static func parse(_ key: String) -> MonitorChoice? {
+        if key == "all" { return .all }
+        if key.hasPrefix("display-"), let index = Int(key.dropFirst("display-".count)), index >= 0 {
+            return .display(index)
+        }
+        return nil
+    }
+}
+
+struct CanvasViewport: Equatable {
+    var zoomScale: CGFloat
+    var offsetX: CGFloat
+    var offsetY: CGFloat
+    var fitMode: Bool
+
+    static let fit = CanvasViewport(zoomScale: 0, offsetX: 0, offsetY: 0, fitMode: true)
+}
+
+final class MonitorViewportMemory {
+    private var states: [String: CanvasViewport] = [:]
+
+    func save(_ choice: MonitorChoice, viewport: CanvasViewport) {
+        states[choice.storageKey] = viewport
+    }
+
+    func restore(_ choice: MonitorChoice) -> CanvasViewport? {
+        states[choice.storageKey]
+    }
+
+    func reset() {
+        states.removeAll()
+    }
+
+    var storedKeys: [String] {
+        states.keys.sorted()
     }
 }
 
 enum DisplayGeometry {
+    static let allMonitorsIndex = -1
+
     static func parse(_ payload: JSONValue) -> [RemoteDisplay] {
         (payload["dimensions"].array ?? []).enumerated().compactMap { index, item in
             let bounds = item["logicalBounds"]
@@ -48,5 +120,91 @@ enum DisplayGeometry {
                 physicalHeight: physical["height"].int ?? height
             )
         }
+    }
+
+    static func unionBounds(of displays: [RemoteDisplay]) -> DisplayBounds? {
+        guard let first = displays.first else { return nil }
+        var minX = first.logicalBounds.x
+        var minY = first.logicalBounds.y
+        var maxX = first.logicalBounds.maxX
+        var maxY = first.logicalBounds.maxY
+        for display in displays.dropFirst() {
+            minX = min(minX, display.logicalBounds.x)
+            minY = min(minY, display.logicalBounds.y)
+            maxX = max(maxX, display.logicalBounds.maxX)
+            maxY = max(maxY, display.logicalBounds.maxY)
+        }
+        return DisplayBounds(x: minX, y: minY, width: max(maxX - minX, 1), height: max(maxY - minY, 1))
+    }
+
+    static func allMonitorsDisplay(from displays: [RemoteDisplay]) -> RemoteDisplay? {
+        guard displays.count > 1, let bounds = unionBounds(of: displays) else { return displays.first }
+        let scale = displays.map(\.scaleFactor).max() ?? 1
+        return RemoteDisplay(
+            index: allMonitorsIndex,
+            logicalBounds: bounds,
+            physicalWidth: Int((CGFloat(bounds.width) * scale).rounded()),
+            physicalHeight: Int((CGFloat(bounds.height) * scale).rounded())
+        )
+    }
+
+    static func display(for choice: MonitorChoice, in displays: [RemoteDisplay]) -> RemoteDisplay? {
+        switch choice {
+        case .all:
+            return allMonitorsDisplay(from: displays) ?? displays.first
+        case .display(let index):
+            if displays.indices.contains(index) { return displays[index] }
+            return displays.first
+        }
+    }
+
+    static func resolvedChoice(_ choice: MonitorChoice, displays: [RemoteDisplay]) -> MonitorChoice {
+        guard !displays.isEmpty else { return .display(0) }
+        switch choice {
+        case .all:
+            return displays.count > 1 ? .all : .display(0)
+        case .display(let index):
+            return displays.indices.contains(index) ? .display(index) : .display(0)
+        }
+    }
+
+    static func scaleFactor(forTileX x: Int, y: Int, displays: [RemoteDisplay], fallback: RemoteDisplay) -> CGFloat {
+        if let match = displays.first(where: { $0.logicalBounds.contains(x: x, y: y) }) {
+            return max(match.scaleFactor, 0.01)
+        }
+        return max(fallback.scaleFactor, 0.01)
+    }
+
+    static func grabPayload(for display: RemoteDisplay, quality: SessionQuality) -> [String: Any] {
+        [
+            "type": SHMsg.screenGrab,
+            "grabArea": [
+                "x": display.logicalBounds.x,
+                "y": display.logicalBounds.y,
+                "width": display.logicalBounds.width,
+                "height": display.logicalBounds.height
+            ],
+            "enc": quality.encoding,
+            "fil": quality.filter,
+            "comp": quality.compression,
+            "coldepth": quality.colorDepth,
+            "suggested_delay": quality.suggestedDelay
+        ]
+    }
+}
+
+enum KeyboardAutoPan {
+    static func adjustedOffset(
+        current: CGPoint,
+        cursorInView: CGPoint,
+        viewportHeight: CGFloat,
+        keyboardOverlap: CGFloat,
+        padding: CGFloat = 28
+    ) -> CGPoint {
+        guard keyboardOverlap > 1, viewportHeight > 1 else { return current }
+        let visibleBottom = viewportHeight - keyboardOverlap - padding
+        guard cursorInView.y > visibleBottom else { return current }
+        let delta = cursorInView.y - visibleBottom
+        return CGPoint(x: current.x, y: current.y + delta)
     }
 }

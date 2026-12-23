@@ -56,11 +56,27 @@ struct SessionHostView: View {
     @State private var splitDragStart: CGFloat?
     @State private var showMainMenu = false
     @State private var fitMode = true
+    @State private var keyboardOverlap: CGFloat = 0
+    @State private var shortcutPreferences = ShortcutBarStore.load()
+    @State private var toolbarPreferences = SessionToolbarStore.load()
+    @State private var showShortcutCustomize = false
+    @State private var showToolbarCustomize = false
+    @State private var showFileTransfer = false
+    @State private var confirmRestart = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let _ = model.consoleTick
         GeometryReader { proxy in
             let wide = proxy.size.width >= 900 || horizontalSizeClass == .regular
+            let showsMenuTitle = SessionHUDLayout.showsMenuTitle(
+                containerWidth: proxy.size.width,
+                regularSizeClass: horizontalSizeClass == .regular
+            )
+            let toolbarWidth = SessionHUDLayout.toolbarMaxWidth(
+                containerWidth: proxy.size.width,
+                showsMenuTitle: showsMenuTitle
+            )
             let chromeExclusions = SessionChrome.exclusionRects(in: proxy.size, expanded: toolbarExpanded)
             ZStack {
                 Color.black.ignoresSafeArea()
@@ -76,14 +92,26 @@ struct SessionHostView: View {
                 }
             }
             .overlay(alignment: .top) {
-                HStack(alignment: .top, spacing: 8) {
-                    menuButton
-                    Spacer(minLength: 8)
-                    sessionToolbar(wide: wide, width: max(proxy.size.width - 118, 180))
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
+                        menuButton(showsTitle: showsMenuTitle)
+                        Spacer(minLength: 8)
+                        sessionToolbar(wide: wide, width: toolbarWidth)
+                    }
+                    if model.localSessions.count > 1 {
+                        sessionSwitcher
+                    }
                 }
                 .padding(.top, 10)
                 .padding(.horizontal, 10)
                 .zIndex(10)
+            }
+            .overlay(alignment: .topTrailing) {
+                telemetryOverlay
+                    .padding(.top, toolbarExpanded ? 58 : 52)
+                    .padding(.trailing, 10)
+                    .zIndex(11)
+                    .allowsHitTesting(false)
             }
         }
         .statusBarHidden(true)
@@ -100,10 +128,36 @@ struct SessionHostView: View {
             SessionMainMenuView(session: session)
                 .environment(model)
         }
+        .sheet(isPresented: $showShortcutCustomize) {
+            ShortcutCustomizeView(preferences: $shortcutPreferences)
+        }
+        .sheet(isPresented: $showToolbarCustomize) {
+            ToolbarCustomizeView(preferences: $toolbarPreferences)
+        }
+        .sheet(isPresented: $showFileTransfer) {
+            FileTransferSheet(session: session)
+        }
+        .alert("Restart \(session.machineTitle.isEmpty ? session.launch.title : session.machineTitle)?", isPresented: $confirmRestart) {
+            Button("Cancel", role: .cancel) {}
+            Button("Restart Machine", role: .destructive) {
+                session.rebootRemoteMachine()
+            }
+            Button("Restart via Terminal") {
+                session.sendTerminalRestartFallback()
+            }
+        } message: {
+            Text(RemoteRestart.confirmationMessage(machineName: session.machineTitle.isEmpty ? session.launch.title : session.machineTitle))
+        }
         .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
             if toolbarExpanded, Date().timeIntervalSince(lastInteraction) > 3.5 {
                 withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = false }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
+            keyboardOverlap = Self.keyboardOverlap(from: notification)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardOverlap = 0
         }
         .onChange(of: session.isTerminated) { _, terminated in
             if terminated {
@@ -136,17 +190,38 @@ struct SessionHostView: View {
 
     private func canvasStack(chromeExclusions: [CGRect]) -> some View {
         ZStack(alignment: .bottom) {
-            RemoteCanvasView(session: session, fitToken: fitToken, oneToOneToken: oneToOneToken, chromeExclusions: chromeExclusions)
+            RemoteCanvasView(
+                session: session,
+                fitToken: fitToken,
+                oneToOneToken: oneToOneToken,
+                chromeExclusions: chromeExclusions,
+                keyboardOverlap: showKeyboard ? keyboardOverlap + shortcutBarHeight : 0
+            )
                 .ignoresSafeArea()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             KeyboardCaptureView(session: session, modifiers: $modifiers, terminalMode: false, wantsFocus: showKeyboard)
                 .frame(width: 1, height: 1)
                 .opacity(0.02)
                 .allowsHitTesting(false)
-            if showKeyboard {
-                accessoryBar
+            if showKeyboard || shortcutPreferences.visibleFromHUD {
+                ShortcutBarView(
+                    session: session,
+                    modifiers: $modifiers,
+                    preferences: $shortcutPreferences,
+                    onCustomize: { showShortcutCustomize = true },
+                    onHide: {
+                        showKeyboard = false
+                        shortcutPreferences.visibleFromHUD = false
+                        ShortcutBarStore.save(shortcutPreferences)
+                    }
+                )
+                .padding(.bottom, showKeyboard ? 0 : 0)
             }
         }
+    }
+
+    private var shortcutBarHeight: CGFloat {
+        shortcutPreferences.collapsed ? 40 : 52
     }
 
     @ViewBuilder
@@ -168,59 +243,53 @@ struct SessionHostView: View {
         }
     }
 
-    private var menuButton: some View {
+    private func menuButton(showsTitle: Bool) -> some View {
         Button {
             showMainMenu = true
         } label: {
-            Label("Menu", systemImage: "line.3.horizontal")
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
+            Group {
+                if showsTitle {
+                    Label("Menu", systemImage: "line.3.horizontal")
+                        .labelStyle(.titleAndIcon)
+                } else {
+                    Image(systemName: "line.3.horizontal")
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, showsTitle ? 12 : 10)
+            .padding(.vertical, 8)
+            .frame(minWidth: showsTitle ? SessionHUDLayout.expandedMenuWidth : SessionHUDLayout.compactMenuWidth)
+            .background(.ultraThinMaterial, in: Capsule())
         }
         .buttonStyle(.plain)
+        .fixedSize()
         .accessibilityLabel("Open main menu")
+    }
+
+    private var telemetryOverlay: some View {
+        HStack(spacing: 8) {
+            Text(session.performance.pillTitle)
+                .font(.caption2.monospacedDigit())
+                .lineLimit(1)
+                .frame(width: SessionHUDLayout.telemetryPillWidth, alignment: .center)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+            Text(statusCaption)
+                .font(.caption2)
+                .lineLimit(1)
+                .frame(width: SessionHUDLayout.statusPillMaxWidth, alignment: .trailing)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+        }
     }
 
     private func floatingPill(wide: Bool, width: CGFloat) -> some View {
         VStack(alignment: .trailing, spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    pillButton(session.inputMode == .trackpad ? "Trackpad" : "Touch", session.inputMode == .trackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") {
-                        session.inputMode = session.inputMode == .trackpad ? .direct : .trackpad
-                    }
-                    pillButton("Keyboard", "keyboard") { showKeyboard.toggle() }
-                    pillButton("CAD", "lock.rectangle") {
-                        session.sendCAD()
-                        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-                    }
-                    pillButton("Clipboard", "doc.on.clipboard") { showClipboard = true }
-                    pillButton(fitMode ? "Fit" : "Zoom", fitMode ? "arrow.up.left.and.arrow.down.right" : "plus.magnifyingglass") {
-                        if fitMode {
-                            oneToOneToken += 1
-                            fitMode = false
-                        } else {
-                            fitToken += 1
-                            fitMode = true
-                        }
-                    }
-                    pillButton("1:1", "1.magnifyingglass") {
-                        oneToOneToken += 1
-                        fitMode = false
-                    }
-                    pillButton(session.layoutMode == .terminal ? "Desktop" : "Terminal", "terminal") {
-                        if session.layoutMode == .terminal {
-                            session.showDesktop()
-                        } else {
-                            session.openTerminal()
-                        }
-                    }
-                    pillButton(session.layoutMode == .split ? "Unsplit" : "Split", "rectangle.split.2x1") {
-                        if session.layoutMode == .split {
-                            session.showDesktop()
-                        } else {
-                            session.openSplitTerminal()
-                        }
+                    ForEach(toolbarPreferences.visibleItems) { item in
+                        toolbarControl(item)
                     }
                     Menu {
                         Button("Clipboard") { showClipboard = true }
@@ -243,10 +312,16 @@ struct SessionHostView: View {
                             }
                         }
                         if session.displays.count > 1 {
-                            ForEach(session.displays) { display in
-                                Button(display.title) { session.selectDisplay(display.index) }
+                            ForEach(session.monitorChoices, id: \.storageKey) { choice in
+                                Button(choice.pillTitle) { session.selectMonitor(choice) }
                             }
                         }
+                        ForEach(SessionQuality.allCases) { quality in
+                            Button(quality.title) { session.setQuality(quality) }
+                        }
+                        Button("Customize Top Toolbar") { showToolbarCustomize = true }
+                        Button("File Transfer") { showFileTransfer = true }
+                        Button("Restart Machine", role: .destructive) { confirmRestart = true }
                         Button("Diagnostics") { showDiagnostics = true }
                         Button("Main Menu") { showMainMenu = true }
                         Button("Return to Console") {
@@ -268,52 +343,160 @@ struct SessionHostView: View {
                 }
                 .padding(8)
             }
-            .frame(maxWidth: min(width, 640), maxHeight: 44)
+            .frame(width: min(width, 720), height: 44)
             .background(.ultraThinMaterial, in: Capsule())
-
-            Text(session.cadStatus.isEmpty ? (session.machineTitle.isEmpty ? session.status : session.machineTitle) : session.cadStatus)
-                .font(.caption2)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
-                .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
         .onTapGesture { bumpHUD() }
     }
 
-    private var accessoryBar: some View {
+    private var statusCaption: String {
+        if !session.rebootStatus.isEmpty { return session.rebootStatus }
+        if !session.cadStatus.isEmpty { return session.cadStatus }
+        return session.machineTitle.isEmpty ? session.status : session.machineTitle
+    }
+
+    private var sessionSwitcher: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                key("Esc") { session.sendMappedKey(JavaKeyMapper.escape, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                key("Tab") { session.sendMappedKey(JavaKeyMapper.tab, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                toggle("Ctrl", modifiers.ctrl) { modifiers.ctrl.toggle() }
-                toggle("Alt", modifiers.alt) { modifiers.alt.toggle() }
-                toggle(session.osKind.superKeyLabel, modifiers.meta) {
-                    if modifiers.meta {
-                        modifiers.meta = false
-                        session.setSuperKeyLatched(false)
-                    } else {
-                        modifiers.meta = true
-                        session.setSuperKeyLatched(true)
+                ForEach(model.localSessions) { item in
+                    Button {
+                        model.switchToSession(item)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(item.targetID == session.launch.targetID ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(item.title)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Close Session", role: .destructive) {
+                            model.endLocalSession(item)
+                        }
                     }
                 }
-                key("←") { session.sendMappedKey(JavaKeyMapper.left, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                key("↑") { session.sendMappedKey(JavaKeyMapper.up, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                key("↓") { session.sendMappedKey(JavaKeyMapper.down, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                key("→") { session.sendMappedKey(JavaKeyMapper.right, pressed: true, modifier: modifiers.mask, andRelease: true) }
-                key("CAD") {
-                    session.sendCAD()
-                    UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-                }
-                key(session.osKind.superKeyLabel) { session.tapSuperKey() }
-                ForEach(1...12, id: \.self) { index in
-                    key("F\(index)") { session.sendMappedKey(111 + index, pressed: true, modifier: modifiers.mask, andRelease: true) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func toolbarControl(_ item: SessionToolbarItem) -> some View {
+        switch item {
+        case .inputMode:
+            pillButton(session.inputMode == .trackpad ? "Trackpad" : "Touch", session.inputMode == .trackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") {
+                session.inputMode = session.inputMode == .trackpad ? .direct : .trackpad
+            }
+        case .keyboard:
+            pillButton("Keyboard", "keyboard") {
+                showKeyboard.toggle()
+                if showKeyboard {
+                    shortcutPreferences.visibleFromHUD = true
+                    ShortcutBarStore.save(shortcutPreferences)
                 }
             }
-            .padding(10)
+        case .shortcuts:
+            pillButton("Shortcuts", "command") {
+                shortcutPreferences.visibleFromHUD.toggle()
+                ShortcutBarStore.save(shortcutPreferences)
+            }
+        case .monitor:
+            if session.displays.count > 1 {
+                monitorSwitcher
+            }
+        case .quality:
+            qualitySwitcher
+        case .cad:
+            pillButton("CAD", "lock.rectangle") {
+                session.sendCAD()
+                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+            }
+        case .clipboard:
+            pillButton("Clipboard", "doc.on.clipboard") { showClipboard = true }
+        case .files:
+            pillButton("Files", "folder") { showFileTransfer = true }
+        case .fit:
+            pillButton(fitMode ? "Fit" : "Zoom", fitMode ? "arrow.up.left.and.arrow.down.right" : "plus.magnifyingglass") {
+                if fitMode {
+                    oneToOneToken += 1
+                    fitMode = false
+                } else {
+                    fitToken += 1
+                    fitMode = true
+                }
+            }
+        case .oneToOne:
+            pillButton("1:1", "1.magnifyingglass") {
+                oneToOneToken += 1
+                fitMode = false
+            }
+        case .terminal:
+            pillButton(session.layoutMode == .terminal ? "Desktop" : "Terminal", "terminal") {
+                if session.layoutMode == .terminal {
+                    session.showDesktop()
+                } else {
+                    session.openTerminal()
+                }
+            }
+        case .split:
+            pillButton(session.layoutMode == .split ? "Unsplit" : "Split", "rectangle.split.2x1") {
+                if session.layoutMode == .split {
+                    session.showDesktop()
+                } else {
+                    session.openSplitTerminal()
+                }
+            }
         }
-        .background(.ultraThinMaterial)
+    }
+
+    private var monitorSwitcher: some View {
+        Menu {
+            ForEach(session.monitorChoices, id: \.storageKey) { choice in
+                Button {
+                    session.selectMonitor(choice)
+                } label: {
+                    if session.monitorChoice == choice {
+                        Label(choice.pillTitle, systemImage: "checkmark")
+                    } else {
+                        Text(choice.pillTitle)
+                    }
+                }
+            }
+        } label: {
+            Label(session.monitorChoice.pillTitle, systemImage: "display.2")
+                .font(.caption.weight(.semibold))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .accessibilityLabel("Switch monitor")
+    }
+
+    private var qualitySwitcher: some View {
+        Menu {
+            ForEach(SessionQuality.allCases) { quality in
+                Button {
+                    session.setQuality(quality)
+                } label: {
+                    if session.quality == quality {
+                        Label(quality.title, systemImage: "checkmark")
+                    } else {
+                        Text(quality.title)
+                    }
+                }
+            }
+        } label: {
+            Label(session.quality.shortTitle, systemImage: "speedometer")
+                .font(.caption.weight(.semibold))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .accessibilityLabel("Session quality")
     }
 
     private var connectingOverlay: some View {
@@ -397,24 +580,13 @@ struct SessionHostView: View {
         .controlSize(.small)
     }
 
-    private func key(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action).buttonStyle(.bordered).controlSize(.small)
-    }
-
-    private func toggle(_ title: String, _ on: Bool, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.borderedProminent)
-            .tint(on ? Color.accentColor : Color.gray.opacity(0.4))
-            .controlSize(.small)
-    }
-
     private func splitDivider(totalWidth: CGFloat) -> some View {
         Rectangle()
-            .fill(Color.white.opacity(0.18))
+            .fill(Color.primary.opacity(0.18))
             .frame(width: 10)
             .overlay {
                 Capsule()
-                    .fill(Color.white.opacity(0.7))
+                    .fill(Color.primary.opacity(0.7))
                     .frame(width: 3, height: 42)
             }
             .contentShape(Rectangle())
@@ -437,6 +609,12 @@ struct SessionHostView: View {
     private func bumpHUD() {
         lastInteraction = Date()
         withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = true }
+    }
+
+    private static func keyboardOverlap(from notification: Notification) -> CGFloat {
+        guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return 0 }
+        let screen = UIScreen.main.bounds
+        return max(screen.maxY - frame.minY, 0)
     }
 }
 

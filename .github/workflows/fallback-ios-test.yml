@@ -1,0 +1,33 @@
+name: Fallback iOS test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cursor/desktop-polish-v2-0-16-0094
+
+permissions:
+  contents: write
+
+jobs:
+  macos-26:
+    uses: ./.github/workflows/fallback-xcode-27-build.yml
+    with:
+      runner: macos-26
+    secrets: inherit
+
+  macos-15:
+    needs: macos-26
+    if: always() && needs.macos-26.result != 'success'
+    uses: ./.github/workflows/fallback-xcode-27-build.yml
+    with:
+      runner: macos-15
+    secrets: inherit
+
+  macos-latest:
+    needs: [macos-26, macos-15]
+    if: always() && needs.macos-26.result != 'success' && needs.macos-15.result != 'success'
+    uses: ./.github/workflows/fallback-xcode-27-build.yml
+    with:
+      runner: macos-latest
+    secrets: inherit

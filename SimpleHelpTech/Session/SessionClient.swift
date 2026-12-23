@@ -31,6 +31,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     @Published var osName = ""
     @Published var displays: [RemoteDisplay] = []
     @Published var selectedDisplayIndex = 0
+    @Published var monitorChoice: MonitorChoice = .display(0)
+    @Published var quality: SessionQuality = SessionQuality.load()
+    @Published var performance = SessionPerformance()
     @Published var framebufferImage: UIImage?
     @Published var needsMachinePassword = false
     @Published var machinePasswordError = false
@@ -44,6 +47,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     @Published var terminalBytesReceived = 0
     @Published var terminalShell = 0
     @Published var cadStatus = ""
+    @Published var rebootStatus = ""
+    @Published var fileTransfer = FileTransferState()
+    private var downloadBuffer = Data()
+    private var downloadName = "download.bin"
     @Published var clipboardText = ""
     @Published var isTerminated = false
     @Published var connectionFailed = false
@@ -52,7 +59,11 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     let framebuffer = Framebuffer()
     let terminal = ANSITerminal()
+    let viewportMemory = MonitorViewportMemory()
+    private let mouseSender = MouseSendSerializer()
     private var lastMoveLog = Date.distantPast
+    private var lastFramebufferPublish = Date.distantPast
+    private var pendingFramebufferPublish = false
     private var terminalStarted = false
     private var superKeyLatched = false
 
@@ -61,8 +72,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     var selectedDisplay: RemoteDisplay? {
-        guard displays.indices.contains(selectedDisplayIndex) else { return displays.first }
-        return displays[selectedDisplayIndex]
+        DisplayGeometry.display(for: monitorChoice, in: displays)
+    }
+
+    var monitorChoices: [MonitorChoice] {
+        guard displays.count > 1 else { return displays.isEmpty ? [] : [.display(0)] }
+        return displays.map { .display($0.index) } + [.all]
     }
 
     init(
@@ -82,6 +97,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         self.machineTitle = launch.title
         self.osName = launch.osHint
         self.rememberedMachinePassword = keychain.readMachinePassword(machineID: launch.targetID) ?? ""
+        self.quality = SessionQuality.load()
     }
 
     func connect() {
@@ -99,6 +115,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         layoutMode = .desktop
         showTerminal = false
         splitTerminal = false
+        monitorChoice = .display(0)
+        selectedDisplayIndex = 0
+        viewportMemory.reset()
+        performance = SessionPerformance()
+        lastFramebufferPublish = .distantPast
+        pendingFramebufferPublish = false
         conv = 0
         asyncConv = 0
         asyncHandlers.removeAll()
@@ -141,10 +163,30 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func selectDisplay(_ index: Int) {
-        selectedDisplayIndex = index
+        selectMonitor(.display(index))
+    }
+
+    func selectMonitor(_ choice: MonitorChoice) {
+        let resolved = DisplayGeometry.resolvedChoice(choice, displays: displays)
+        monitorChoice = resolved
+        if case .display(let index) = resolved {
+            selectedDisplayIndex = index
+        }
         guard let display = selectedDisplay else { return }
         framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height)
-        publishFramebuffer()
+        cursor = CGPoint(x: 40, y: 40)
+        publishFramebuffer(force: true)
+        note("Monitor \(resolved.pillTitle) grab=\(display.logicalBounds.width)x\(display.logicalBounds.height) origin=\(display.logicalBounds.x),\(display.logicalBounds.y)")
+        Task {
+            await requestGrab()
+            try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenForceResendAll])
+        }
+    }
+
+    func setQuality(_ next: SessionQuality) {
+        quality = next
+        next.save()
+        note("Session quality \(next.title) delay=\(next.suggestedDelay) comp=\(next.compression)")
         Task {
             await requestGrab()
             try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenForceResendAll])
@@ -157,12 +199,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             return
         }
         cursor = CGPoint(x: mapped.localX, y: mapped.localY)
+        performance.noteInput()
         let payload = SessionMessages.mouseMove(x: mapped.remoteX, y: mapped.remoteY)
         if Date().timeIntervalSince(lastMoveLog) > 0.25 {
             lastMoveLog = Date()
             logMouse("MOVE", payload: payload, localX: mapped.localX, localY: mapped.localY)
         }
-        Task { try? await sendSession(subplane: 0, payload: payload) }
+        enqueueMouse(payload)
     }
 
     func sendMouseButton(down: Bool, button: Int, native: Int, x: Int, y: Int) {
@@ -171,22 +214,123 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             return
         }
         cursor = CGPoint(x: mapped.localX, y: mapped.localY)
+        performance.noteInput()
         let payload = SessionMessages.mouseButton(down: down, button: button, native: native, x: mapped.remoteX, y: mapped.remoteY)
         logMouse(down ? "DOWN" : "UP", payload: payload, localX: mapped.localX, localY: mapped.localY)
-        Task { try? await sendSession(subplane: 0, payload: payload) }
+        enqueueMouse(payload)
     }
 
     func sendWheel(_ amount: Int) {
         guard amount != 0 else { return }
         DiagnosticsLog.shared.log("mouse", "WHEEL amount=\(amount)")
-        Task { try? await sendSession(subplane: 0, payload: SessionMessages.mouseWheel(amount)) }
+        performance.noteInput()
+        enqueueMouse(SessionMessages.mouseWheel(amount))
+    }
+
+    private func enqueueMouse(_ payload: [String: Any]) {
+        mouseSender.enqueue { [weak self] in
+            try? await self?.sendSession(subplane: 0, payload: payload)
+        }
     }
 
     func sendMappedKey(_ vk: Int, pressed: Bool, modifier: Int, andRelease: Bool = false) {
+        performance.noteInput()
         Task { try? await sendSession(subplane: 0, payload: JavaKeyMapper.mappedKeyMessage(javaKeycode: vk, pressed: pressed, modifier: modifier, andRelease: andRelease)) }
     }
 
+    func sendChord(_ steps: [(vk: Int, pressed: Bool, modifier: Int, andRelease: Bool)]) {
+        performance.noteInput()
+        Task {
+            for step in steps {
+                try? await sendSession(
+                    subplane: 0,
+                    payload: JavaKeyMapper.mappedKeyMessage(
+                        javaKeycode: step.vk,
+                        pressed: step.pressed,
+                        modifier: step.modifier,
+                        andRelease: step.andRelease
+                    )
+                )
+            }
+        }
+    }
+
+    func sendShortcut(_ item: ShortcutItem, modifiers: StickyModifiers) {
+        switch item {
+        case .escape:
+            sendMappedKey(JavaKeyMapper.escape, pressed: true, modifier: modifiers.mask, andRelease: true)
+        case .tab:
+            sendMappedKey(JavaKeyMapper.tab, pressed: true, modifier: modifiers.mask, andRelease: true)
+        case .altTab:
+            sendChord([
+                (JavaKeyMapper.alt, true, 0, false),
+                (JavaKeyMapper.tab, true, SHModifier.alt, true),
+                (JavaKeyMapper.alt, false, 0, false)
+            ])
+        case .taskManager:
+            sendChord([
+                (JavaKeyMapper.control, true, 0, false),
+                (JavaKeyMapper.shift, true, SHModifier.ctrl, false),
+                (JavaKeyMapper.escape, true, SHModifier.ctrl | SHModifier.shift, true),
+                (JavaKeyMapper.shift, false, SHModifier.ctrl, false),
+                (JavaKeyMapper.control, false, 0, false)
+            ])
+        case .winR:
+            sendSuperChord(letter: "R")
+        case .winX:
+            sendSuperChord(letter: "X")
+        case .copy:
+            sendClipboardChord(letter: "C")
+            fetchClipboard()
+        case .paste:
+            sendClipboard(paste: true)
+        case .left:
+            sendMappedKey(JavaKeyMapper.left, pressed: true, modifier: modifiers.mask, andRelease: true)
+        case .up:
+            sendMappedKey(JavaKeyMapper.up, pressed: true, modifier: modifiers.mask, andRelease: true)
+        case .down:
+            sendMappedKey(JavaKeyMapper.down, pressed: true, modifier: modifiers.mask, andRelease: true)
+        case .right:
+            sendMappedKey(JavaKeyMapper.right, pressed: true, modifier: modifiers.mask, andRelease: true)
+        case .cad:
+            sendCAD()
+        default:
+            if let vk = ShortcutItem.functionKey(item) {
+                sendMappedKey(vk, pressed: true, modifier: modifiers.mask, andRelease: true)
+            }
+        }
+    }
+
+    private func sendSuperChord(letter: Character) {
+        let vk = ShortcutChord.letterVK(letter)
+        let superVK = osKind.superKeyCode
+        let mask = osKind == .mac ? SHModifier.meta : SHModifier.meta
+        sendChord([
+            (superVK, true, 0, false),
+            (vk, true, mask, true),
+            (superVK, false, 0, false)
+        ])
+    }
+
+    private func sendClipboardChord(letter: Character) {
+        let vk = ShortcutChord.letterVK(letter)
+        if osKind == .mac {
+            sendChord([
+                (JavaKeyMapper.meta, true, 0, false),
+                (vk, true, SHModifier.meta, true),
+                (JavaKeyMapper.meta, false, 0, false)
+            ])
+        } else {
+            sendChord([
+                (JavaKeyMapper.control, true, 0, false),
+                (vk, true, SHModifier.ctrl, true),
+                (JavaKeyMapper.control, false, 0, false)
+            ])
+        }
+    }
+
     func sendUnicode(_ text: String, modifier: Int = 0) {
+        performance.noteInput()
         for scalar in text.unicodeScalars {
             let message = JavaKeyMapper.unicodeKeyMessage(codePoint: Int(scalar.value), pressed: true, modifier: modifier, andRelease: true)
             Task { try? await sendSession(subplane: 0, payload: message) }
@@ -220,6 +364,105 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             self?.handleElevationAndRun(response)
         }
         await sendAsync(command: command)
+    }
+
+    func rebootRemoteMachine() {
+        rebootStatus = "Sending COMMAND_REBOOT…"
+        Task {
+            await sendAsync(command: RemoteRestart.command()) { [weak self] response in
+                guard let self else { return }
+                if ElevationAndRun.isError(response) || response["type"].int == SHMsg.error {
+                    self.rebootStatus = "The server did not acknowledge COMMAND_REBOOT. Use the Terminal restart fallback."
+                } else {
+                    self.rebootStatus = "Restart requested"
+                }
+                self.note("REBOOT reply type=\(response["type"].int ?? 0)")
+            }
+            try? await Task.sleep(for: .seconds(2))
+            if self.rebootStatus == "Sending COMMAND_REBOOT…" {
+                self.rebootStatus = "No reboot acknowledgement from the WebTech bridge. Use the Terminal restart fallback."
+            }
+        }
+    }
+
+    func sendTerminalRestartFallback() {
+        let command = RemoteRestart.terminalCommand(os: osKind)
+        openTerminal()
+        sendTerminal(command)
+        rebootStatus = "Sent Terminal restart command"
+        note("Terminal restart fallback os=\(osKind.rawValue)")
+    }
+
+    func browseRemotePath(_ path: String) {
+        fileTransfer.phase = .listing
+        fileTransfer.currentPath = path
+        fileTransfer.status = "Listing \(path.isEmpty ? "volumes" : path)…"
+        fileTransfer.lastError = ""
+        Task {
+            if path.isEmpty {
+                try? await sendSession(subplane: FileTransferProtocol.subplane, payload: FileTransferProtocol.volumesRequest())
+            } else {
+                try? await sendSession(subplane: FileTransferProtocol.subplane, payload: FileTransferProtocol.intoDir(path))
+            }
+            try? await Task.sleep(for: .seconds(2.5))
+            if fileTransfer.phase == .listing {
+                fileTransfer.phase = .failed
+                fileTransfer.lastError = FileTransferProtocol.limitation
+                fileTransfer.status = "No file-transfer reply from the WebTech bridge."
+            }
+        }
+    }
+
+    func downloadRemoteFile(_ entry: RemoteFileEntry) {
+        fileTransfer.phase = .downloading
+        fileTransfer.progress = 0
+        fileTransfer.bytesTransferred = 0
+        fileTransfer.bytesExpected = entry.size ?? 0
+        fileTransfer.downloadedFileURL = nil
+        fileTransfer.status = "Downloading \(entry.name)…"
+        downloadBuffer = Data()
+        downloadName = entry.name
+        Task {
+            try? await sendSession(subplane: FileTransferProtocol.subplane, payload: FileTransferProtocol.requestFile(entry.path))
+            try? await Task.sleep(for: .seconds(4))
+            if fileTransfer.phase == .downloading {
+                fileTransfer.phase = .failed
+                fileTransfer.lastError = FileTransferProtocol.limitation
+                fileTransfer.status = "Download did not start. The WebTech bridge may not expose FTP."
+            }
+        }
+    }
+
+    func uploadLocalFile(url: URL, remoteDirectory: String) {
+        fileTransfer.phase = .uploading
+        fileTransfer.progress = 0
+        fileTransfer.status = "Uploading \(url.lastPathComponent)…"
+        Task {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let data = try Data(contentsOf: url)
+                fileTransfer.bytesExpected = Int64(data.count)
+                let remotePath = FileTransferProtocol.join(remoteDirectory, url.lastPathComponent)
+                try await sendSession(subplane: FileTransferProtocol.subplane, payload: FileTransferProtocol.fileName(remotePath, size: Int64(data.count)))
+                let chunk = 24_000
+                var offset = 0
+                while offset < data.count {
+                    let end = min(offset + chunk, data.count)
+                    try await sendSession(subplane: FileTransferProtocol.subplane, payload: FileTransferProtocol.fileData(data.subdata(in: offset..<end)))
+                    offset = end
+                    fileTransfer.bytesTransferred = Int64(offset)
+                    fileTransfer.progress = data.isEmpty ? 1 : Double(offset) / Double(data.count)
+                }
+                try await sendSession(subplane: FileTransferProtocol.subplane, payload: FileTransferProtocol.fileEnd())
+                fileTransfer.phase = .finished
+                fileTransfer.status = "Upload sent for \(url.lastPathComponent). If the remote folder does not change, the WebTech bridge likely ignored FTP."
+            } catch {
+                fileTransfer.phase = .failed
+                fileTransfer.lastError = error.localizedDescription
+                fileTransfer.status = "Upload failed"
+            }
+        }
     }
 
     func sendCAD() {
@@ -471,6 +714,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         case 2: handleClipboard(nested.payload)
         case 4: handleAsync(nested.payload)
         case 5: handleTerminal(nested.payload)
+        case FileTransferProtocol.subplane: handleFileTransfer(nested.payload)
         default: break
         }
     }
@@ -535,10 +779,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         case SHMsg.screenSizePacket:
             displays = DisplayGeometry.parse(payload)
             note("SCREEN_SIZE_PACKET displays=\(displays.count)")
-            if selectedDisplayIndex >= displays.count { selectedDisplayIndex = 0 }
+            monitorChoice = DisplayGeometry.resolvedChoice(monitorChoice, displays: displays)
+            if case .display(let index) = monitorChoice {
+                selectedDisplayIndex = index
+            }
             if let display = selectedDisplay {
                 framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height)
-                publishFramebuffer()
+                publishFramebuffer(force: true)
                 Task { await requestGrab() }
             }
         case SHMsg.screenPacketAsPNG:
@@ -557,7 +804,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             let frame = try SHWBDecoder.decode(data)
             guard let display = selectedDisplay else { return }
             for tile in frame.tiles {
-                framebuffer.draw(tile: tile, display: display)
+                let scale = DisplayGeometry.scaleFactor(forTileX: tile.x, y: tile.y, displays: displays, fallback: display)
+                framebuffer.draw(tile: tile, display: display, scaleFactor: scale)
                 DiagnosticsLog.shared.tilesDrawn += 1
             }
             publishFramebuffer()
@@ -575,7 +823,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             png = decoded
         }
         guard !png.isEmpty else { return }
-        framebuffer.draw(tile: ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display)
+        let scale = DisplayGeometry.scaleFactor(forTileX: x, y: y, displays: displays, fallback: display)
+        framebuffer.draw(tile: ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display, scaleFactor: scale)
         DiagnosticsLog.shared.tilesDrawn += 1
         publishFramebuffer()
     }
@@ -630,6 +879,42 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     private var asyncHandlers: [String: (JSONValue) -> Void] = [:]
 
+    private func handleFileTransfer(_ payload: JSONValue) {
+        let type = payload["type"].int ?? 0
+        switch type {
+        case SHMsg.ftpDir, SHMsg.ftpVolumes:
+            fileTransfer.entries = FileTransferProtocol.parseEntries(payload, currentPath: fileTransfer.currentPath)
+            fileTransfer.phase = .idle
+            fileTransfer.status = fileTransfer.entries.isEmpty ? "Empty folder" : "\(fileTransfer.entries.count) items"
+        case SHMsg.ftpFilename:
+            downloadName = payload["filename"].string ?? payload["name"].string ?? downloadName
+            fileTransfer.bytesExpected = Int64(payload["size"].int ?? payload["length"].int ?? 0)
+            downloadBuffer = Data()
+            fileTransfer.phase = .downloading
+        case SHMsg.ftpFileData:
+            if let chunk = FileTransferProtocol.decodeFileChunk(payload) {
+                downloadBuffer.append(chunk)
+                fileTransfer.bytesTransferred = Int64(downloadBuffer.count)
+                if fileTransfer.bytesExpected > 0 {
+                    fileTransfer.progress = min(Double(downloadBuffer.count) / Double(fileTransfer.bytesExpected), 1)
+                }
+            }
+        case SHMsg.ftpFileEnd:
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(downloadName)
+            try? downloadBuffer.write(to: url)
+            fileTransfer.downloadedFileURL = url
+            fileTransfer.phase = .finished
+            fileTransfer.progress = 1
+            fileTransfer.status = "Downloaded \(downloadName)"
+        case SHMsg.ftpError:
+            fileTransfer.phase = .failed
+            fileTransfer.lastError = payload["error"].string ?? payload["message"].string ?? "Remote file transfer error"
+            fileTransfer.status = fileTransfer.lastError
+        default:
+            break
+        }
+    }
+
     private func handleTerminal(_ payload: JSONValue) {
         logTerminal("in", json: payload)
         if payload["type"].int == SHMsg.terminalOutput {
@@ -653,20 +938,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     private func requestGrab() async {
         guard let display = selectedDisplay else { return }
-        try? await sendSession(subplane: 1, payload: [
-            "type": SHMsg.screenGrab,
-            "grabArea": [
-                "x": display.logicalBounds.x,
-                "y": display.logicalBounds.y,
-                "width": display.logicalBounds.width,
-                "height": display.logicalBounds.height
-            ],
-            "enc": 3,
-            "fil": 53,
-            "comp": 100,
-            "coldepth": 256,
-            "suggested_delay": 0
-        ])
+        try? await sendSession(subplane: 1, payload: DisplayGeometry.grabPayload(for: display, quality: quality))
     }
 
     private func sendAsync(command: [String: Any], handler: ((JSONValue) -> Void)? = nil) async {
@@ -717,7 +989,24 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         note("TERMINAL \(direction) type=\(payload["type"].int ?? 0) bytes=\((payload["data"].string ?? payload["dataString"].string ?? "").utf8.count)")
     }
 
-    private func publishFramebuffer() {
+    private func publishFramebuffer(force: Bool = false) {
+        let interval = quality.clientPublishInterval
+        if !force, interval > 0, Date().timeIntervalSince(lastFramebufferPublish) < interval {
+            if !pendingFramebufferPublish {
+                pendingFramebufferPublish = true
+                let delay = interval
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(delay))
+                    if self.pendingFramebufferPublish {
+                        self.publishFramebuffer(force: true)
+                    }
+                }
+            }
+            return
+        }
+        pendingFramebufferPublish = false
+        lastFramebufferPublish = Date()
+        performance.noteFrame()
         if let image = framebuffer.image {
             framebufferImage = UIImage(cgImage: image)
         }

@@ -29,10 +29,10 @@ final class Framebuffer {
         image = context?.makeImage()
     }
 
-    func draw(tile: ScreenTile, display: RemoteDisplay) {
+    func draw(tile: ScreenTile, display: RemoteDisplay, scaleFactor: CGFloat? = nil) {
         guard let context else { return }
         guard let image = UIImage(data: tile.pngData)?.cgImage else { return }
-        let scale = max(display.scaleFactor, 0.01)
+        let scale = max(scaleFactor ?? display.scaleFactor, 0.01)
         let destWidth = CGFloat(image.width) / scale
         let destHeight = CGFloat(image.height) / scale
         let destX = CGFloat(tile.x - display.logicalBounds.x)

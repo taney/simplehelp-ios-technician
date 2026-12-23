@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct MachineBrowserView: View {
     @Environment(AppModel.self) private var model
@@ -27,6 +28,57 @@ struct MachineBrowserView: View {
                             model.console.retry()
                         }
                         .buttonStyle(.bordered)
+                    }
+                }
+            }
+            if !model.localSessions.isEmpty {
+                Section("Open Sessions") {
+                    ForEach(model.localSessions) { session in
+                        Button {
+                            model.switchToSession(session)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(sessionStatusColor(session))
+                                    .frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(session.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text(session.status)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text("Switch")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .swipeActions {
+                            Button("Close", role: .destructive) {
+                                model.endLocalSession(session)
+                            }
+                        }
+                    }
+                    if let message = model.sessionLimitMessage {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let pinned = model.favorites.pinnedMachines(from: model.console.machines)
+                let recent = model.favorites.recentMachines(from: model.console.machines)
+                if !pinned.isEmpty || !recent.isEmpty {
+                    Section("Pinned & Recent") {
+                        ForEach(pinned) { machine in
+                            compactMachineRow(machine, pinned: true)
+                        }
+                        ForEach(recent) { machine in
+                            compactMachineRow(machine, pinned: false)
+                        }
                     }
                 }
             }
@@ -61,6 +113,7 @@ struct MachineBrowserView: View {
                 case .machine(let machine, let depth):
                     MachineRow(
                         machine: machine,
+                        pinned: model.favorites.isPinned(machine.machineID),
                         onConnect: {
                             selectedMachine = machine
                             model.connect(to: machine)
@@ -68,6 +121,9 @@ struct MachineBrowserView: View {
                         onDetails: {
                             selectedMachine = machine
                             inspectorMachine = machine
+                        },
+                        onTogglePin: {
+                            model.favorites.togglePin(machine.machineID)
                         }
                     )
                     .padding(.leading, CGFloat(depth) * 16)
@@ -156,6 +212,46 @@ struct MachineBrowserView: View {
         groupsInitialized = true
     }
 
+    private func compactMachineRow(_ machine: RemoteMachine, pinned: Bool) -> some View {
+        Button {
+            selectedMachine = machine
+            model.connect(to: machine)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: pinned ? "pin.fill" : "clock")
+                    .foregroundStyle(pinned ? Color.accentColor : .secondary)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(machine.displayName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(machine.groupPath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text(machine.online ? "Online" : "Offline")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(machine.online ? .green : .secondary)
+            }
+        }
+        .disabled(!machine.online)
+        .swipeActions {
+            Button(pinned ? "Unpin" : "Pin") {
+                model.favorites.togglePin(machine.machineID)
+            }
+            .tint(.accentColor)
+        }
+    }
+
+    private func sessionStatusColor(_ session: LocalRemoteSession) -> Color {
+        let live = model.liveSessions[session.targetID]
+        if live?.connectionFailed == true { return .red }
+        if live?.status == "Connected" { return .green }
+        return .orange
+    }
+
     private var statusTitle: String {
         if model.console.isReady { return "Console connected" }
         if model.console.isReconnecting { return "Reconnecting" }
@@ -171,31 +267,41 @@ struct MachineBrowserView: View {
 
 struct MachineRow: View {
     let machine: RemoteMachine
+    var pinned: Bool = false
     let onConnect: () -> Void
     let onDetails: () -> Void
+    var onTogglePin: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(action: onConnect) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: osIcon)
-                        .font(.title3)
-                        .foregroundStyle(machine.online ? Color.accentColor : .secondary)
-                        .frame(width: 28)
-                    Text(machine.displayName)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(machine.online ? "Online" : "Offline")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(machine.online ? .green : .secondary)
+            HStack(alignment: .top, spacing: 10) {
+                Button(action: onConnect) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: osIcon)
+                            .font(.title3)
+                            .foregroundStyle(machine.online ? Color.accentColor : .secondary)
+                            .frame(width: 28)
+                        Text(machine.displayName)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .disabled(!machine.online)
+                Button(action: onTogglePin) {
+                    Image(systemName: pinned ? "pin.fill" : "pin")
+                        .foregroundStyle(pinned ? Color.accentColor : .secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(pinned ? "Unpin \(machine.displayName)" : "Pin \(machine.displayName)")
+                Text(machine.online ? "Online" : "Offline")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(machine.online ? .green : .secondary)
             }
-            .buttonStyle(.plain)
-            .disabled(!machine.online)
 
             HStack(spacing: 8) {
                 Text(metaLine)
@@ -217,9 +323,11 @@ struct MachineRow: View {
         }
         .padding(.vertical, 4)
         .swipeActions {
+            Button(pinned ? "Unpin" : "Pin", action: onTogglePin)
+                .tint(.accentColor)
             if machine.online {
                 Button("Connect", action: onConnect)
-                    .tint(.accentColor)
+                    .tint(.green)
             }
         }
     }
@@ -244,6 +352,11 @@ struct MachineRow: View {
 struct MachineInspectorView: View {
     @Environment(AppModel.self) private var model
     let machine: RemoteMachine
+    @State private var lanIPs: [String] = []
+    @State private var lanStatus = ""
+    @State private var copiedLabel = ""
+    @State private var disks: [DiskVolume] = []
+    @State private var diskStatus = ""
 
     var body: some View {
         List {
@@ -254,18 +367,102 @@ struct MachineInspectorView: View {
                     Label("Connect", systemImage: "display")
                 }
                 .disabled(!machine.online)
+                Button {
+                    model.favorites.togglePin(machine.machineID)
+                } label: {
+                    Label(
+                        model.favorites.isPinned(machine.machineID) ? "Unpin Machine" : "Pin Machine",
+                        systemImage: model.favorites.isPinned(machine.machineID) ? "pin.slash" : "pin"
+                    )
+                }
             }
-            Section("Details") {
+            Section("Device Information") {
                 labeled("Status", machine.online ? "Online" : "Offline")
                 labeled("Group", machine.groupPath)
                 labeled("OS", machine.os)
                 labeled("User", machine.consoleUser)
-                labeled("Hostname", machine.hostname)
-                labeled("WAN IP", machine.wanIP)
+                copyable("Hostname", machine.hostname)
+                lanIPRows
+                copyable("WAN IP", machine.wanIP)
+                diskRows
                 labeled("Machine ID", machine.machineID)
+                if !copiedLabel.isEmpty {
+                    Text("Copied \(copiedLabel)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if !lanStatus.isEmpty {
+                    Text(lanStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if !diskStatus.isEmpty {
+                    Text(diskStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .navigationTitle(machine.displayName)
+        .task {
+            lanIPs = machine.lanIPs
+            if lanIPs.isEmpty {
+                lanStatus = model.hasIntegrationAPIToken ? "Looking up LAN IP…" : ""
+            }
+            disks = await model.fetchMachineDisks(machineID: machine.machineID)
+            if disks.isEmpty {
+                diskStatus = model.hasIntegrationAPIToken
+                    ? "No disk size or usage was returned for this machine."
+                    : "Disk usage appears when monitoring or machine properties report volumes."
+            } else {
+                diskStatus = ""
+            }
+            let remote = await model.fetchMachineLANIPs(machineID: machine.machineID)
+            lanIPs = MachineNetworkInfo.merging(machine.lanIPs, remote)
+            if lanIPs.isEmpty {
+                lanStatus = model.hasIntegrationAPIToken
+                    ? "No LAN IP was returned for this machine."
+                    : "LAN IP appears when the machine list or Integration API reports local adapters."
+            } else {
+                lanStatus = ""
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var diskRows: some View {
+        if disks.isEmpty {
+            labeled("Disk Size & Usage", "")
+        } else {
+            ForEach(disks) { volume in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(disks.count == 1 ? "Disk Size & Usage" : volume.name)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(volume.summary)
+                    }
+                    if let percent = volume.resolvedUsedPercent {
+                        ProgressView(value: percent, total: 100)
+                            .tint(percent >= 90 ? .red : Color.accentColor)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var lanIPRows: some View {
+        if lanIPs.isEmpty {
+            labeled("LAN IP", "")
+        } else if lanIPs.count == 1 {
+            copyable("LAN IP", lanIPs[0])
+        } else {
+            ForEach(Array(lanIPs.enumerated()), id: \.offset) { index, ip in
+                copyable(index == 0 ? "LAN IP" : "LAN IP \(index + 1)", ip)
+            }
+        }
     }
 
     private func labeled(_ title: String, _ value: String) -> some View {
@@ -274,5 +471,29 @@ struct MachineInspectorView: View {
             Spacer()
             Text(value.isEmpty ? "—" : value)
         }
+    }
+
+    private func copyable(_ title: String, _ value: String) -> some View {
+        Button {
+            guard !value.isEmpty else { return }
+            UIPasteboard.general.string = value
+            copiedLabel = title
+        } label: {
+            HStack {
+                Text(title).foregroundStyle(.secondary)
+                Spacer()
+                Text(value.isEmpty ? "—" : value)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.trailing)
+                if !value.isEmpty {
+                    Image(systemName: "doc.on.doc")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(value.isEmpty)
+        .accessibilityLabel(value.isEmpty ? title : "Copy \(title) \(value)")
     }
 }

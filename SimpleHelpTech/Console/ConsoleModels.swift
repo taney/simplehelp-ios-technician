@@ -50,8 +50,13 @@ struct RemoteMachine: Identifiable, Hashable {
     var groups: [String]
     var hostname: String
     var wanIP: String
+    var lanIPs: [String] = []
 
     var id: String { machineID }
+
+    var lanIPDisplay: String {
+        lanIPs.isEmpty ? "" : lanIPs.joined(separator: ", ")
+    }
 
     var displayName: String {
         if !name.isEmpty { return name }
@@ -75,8 +80,87 @@ struct RemoteMachine: Identifiable, Hashable {
             consoleUser: json["consoleUser"].string ?? "",
             groups: groups,
             hostname: json["hostname"].string ?? "",
-            wanIP: json["wanIP"].string ?? ""
+            wanIP: json["wanIP"].string ?? json["wan"].string ?? "",
+            lanIPs: MachineNetworkInfo.lanIPs(from: json)
         )
+    }
+}
+
+enum MachineNetworkInfo {
+    static let lanPropertyKeys: Set<String> = [
+        "lanip", "lan ip", "lan", "localip", "local ip", "internalip", "internal ip",
+        "ipaddress", "ip address", "ipv4", "privateip", "private ip"
+    ]
+
+    static func lanIPs(from json: JSONValue) -> [String] {
+        var values: [String] = []
+        values.append(contentsOf: addresses(from: json["ipAddresses"]))
+        values.append(contentsOf: addresses(from: json["networkAdapters"]))
+        values.append(contentsOf: addresses(from: json["networkInterfaces"]))
+        values.append(contentsOf: addresses(from: json["ips"]))
+        for key in ["lanIP", "localIP", "internalIP", "lan", "privateIP"] {
+            values.append(contentsOf: split(json[key].string ?? ""))
+        }
+        if let properties = json["properties"].array {
+            values.append(contentsOf: lanIPs(fromProperties: properties.compactMap { item in
+                let key = item["key"].string ?? item["name"].string ?? ""
+                guard !key.isEmpty else { return nil }
+                return MachineProperty(key: key, value: item["value"].string ?? "")
+            }))
+        } else if let properties = json["properties"].object {
+            values.append(contentsOf: lanIPs(fromProperties: properties.keys.compactMap { key in
+                guard let value = properties[key]?.string else { return nil }
+                return MachineProperty(key: key, value: value)
+            }))
+        }
+        return unique(values)
+    }
+
+    static func lanIPs(fromProperties properties: [MachineProperty]) -> [String] {
+        unique(properties.flatMap { property -> [String] in
+            let key = property.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard lanPropertyKeys.contains(key) else { return [] }
+            return split(property.value)
+        })
+    }
+
+    static func merging(_ primary: [String], _ extra: [String]) -> [String] {
+        unique(primary + extra)
+    }
+
+    private static func addresses(from value: JSONValue) -> [String] {
+        if let text = value.string {
+            return split(text)
+        }
+        guard let array = value.array else { return [] }
+        return array.flatMap { item -> [String] in
+            if let text = item.string { return split(text) }
+            let candidate = item["ip"].string
+                ?? item["address"].string
+                ?? item["lanIP"].string
+                ?? item["localIP"].string
+                ?? item["ipv4"].string
+                ?? ""
+            return split(candidate)
+        }
+    }
+
+    private static func split(_ raw: String) -> [String] {
+        raw.split { $0 == "," || $0 == ";" || $0 == " " || $0 == "\n" }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { isUsableLANAddress($0) }
+    }
+
+    private static func isUsableLANAddress(_ value: String) -> Bool {
+        guard !value.isEmpty else { return false }
+        let lowered = value.lowercased()
+        if lowered == "127.0.0.1" || lowered == "::1" || lowered == "localhost" { return false }
+        return true
+    }
+
+    private static func unique(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        return values.filter { seen.insert($0.lowercased()).inserted }
     }
 }
 
