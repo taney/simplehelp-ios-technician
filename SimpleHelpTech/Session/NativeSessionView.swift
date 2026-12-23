@@ -64,6 +64,7 @@ struct SessionHostView: View {
     @State private var confirmUnlockViewOnly = false
     @State private var showFileTransfer = false
     @State private var confirmRestart = false
+    @State private var showSessionMenu = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -84,9 +85,7 @@ struct SessionHostView: View {
                     .allowsHitTesting(false)
                 sessionContent(size: proxy.size, wide: wide, chromeExclusions: chromeExclusions)
 
-                if session.framebufferImage == nil && !session.needsMachinePassword && session.layoutMode == .desktop {
-                    connectingOverlay
-                }
+                SessionConnectingOverlay(session: session, live: session.live, hidden: session.needsMachinePassword || session.layoutMode != .desktop)
 
                 if session.needsMachinePassword {
                     passwordSheet
@@ -108,7 +107,7 @@ struct SessionHostView: View {
                 .zIndex(10)
             }
             .overlay(alignment: .topTrailing) {
-                telemetryOverlay
+                SessionTelemetryOverlay(live: session.live, statusCaption: statusCaption)
                     .padding(.top, toolbarExpanded ? 58 : 52)
                     .padding(.trailing, 10)
                     .zIndex(11)
@@ -156,6 +155,9 @@ struct SessionHostView: View {
         }
         .sheet(isPresented: $showToolbarCustomize) {
             ToolbarCustomizeView(preferences: $toolbarPreferences)
+        }
+        .sheet(isPresented: $showSessionMenu) {
+            sessionMenuSheet
         }
         .sheet(isPresented: $showFileTransfer) {
             FileTransferSheet(session: session)
@@ -215,6 +217,7 @@ struct SessionHostView: View {
         ZStack(alignment: .bottom) {
             RemoteCanvasView(
                 session: session,
+                live: session.live,
                 fitToken: fitToken,
                 oneToOneToken: oneToOneToken,
                 chromeExclusions: chromeExclusions,
@@ -290,22 +293,74 @@ struct SessionHostView: View {
         .accessibilityLabel("Open main menu")
     }
 
-    private var telemetryOverlay: some View {
-        HStack(spacing: 8) {
-            Text(session.performance.pillTitle)
-                .font(.caption2.monospacedDigit())
-                .lineLimit(1)
-                .frame(width: SessionHUDLayout.telemetryPillWidth, alignment: .center)
-                .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
-            Text(statusCaption)
-                .font(.caption2)
-                .lineLimit(1)
-                .frame(width: SessionHUDLayout.statusPillMaxWidth, alignment: .trailing)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
+    private var sessionMenuSheet: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Button(role: .destructive) {
+                    showSessionMenu = false
+                    disconnectSession()
+                } label: {
+                    Text("Disconnect")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .padding()
+
+                List {
+                    Button("Clipboard") { showSessionMenu = false; showClipboard = true }
+                    Button("Ctrl+Alt+Del") {
+                        session.sendCAD()
+                        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                    }
+                    Button(session.layoutMode == .terminal ? "Show Desktop" : "Terminal") {
+                        if session.layoutMode == .terminal { session.showDesktop() } else { session.openTerminal() }
+                    }
+                    Button(session.layoutMode == .split ? "Exit Split" : "Split Desktop + Terminal") {
+                        if session.layoutMode == .split { session.showDesktop() } else { session.openSplitTerminal() }
+                    }
+                    ForEach(session.monitorChoices, id: \.storageKey) { choice in
+                        Button(monitorMenuTitle(choice)) {
+                            session.selectMonitor(choice)
+                        }
+                    }
+                    if session.displays.count <= 1 {
+                        Button("Refresh Displays") { session.refreshDisplays() }
+                    }
+                    ForEach(SessionQuality.allCases) { quality in
+                        Button(quality.title) { session.setQuality(quality) }
+                    }
+                    Button("Customize Top Toolbar") { showSessionMenu = false; showToolbarCustomize = true }
+                    Button("File Transfer") { showSessionMenu = false; showFileTransfer = true }
+                    Button("Restart Machine", role: .destructive) { showSessionMenu = false; confirmRestart = true }
+                    Button("Diagnostics") { showSessionMenu = false; showDiagnostics = true }
+                    Button("Main Menu") { showSessionMenu = false; showMainMenu = true }
+                    Button("Return to Console") {
+                        showSessionMenu = false
+                        model.closeSessionUI()
+                    }
+                }
+            }
+            .navigationTitle("Session")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { showSessionMenu = false }
+                }
+            }
         }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func disconnectSession() {
+        if let local = model.localSessions.first(where: { $0.targetID == session.launch.targetID }) {
+            model.endLocalSession(local)
+        } else {
+            session.endSession()
+        }
+        dismiss()
     }
 
     private func floatingPill(wide: Bool, width: CGFloat) -> some View {
@@ -315,59 +370,15 @@ struct SessionHostView: View {
                     ForEach(toolbarPreferences.visibleItems) { item in
                         toolbarControl(item)
                     }
-                    Menu {
-                        Button("Clipboard") { showClipboard = true }
-                        Button("Ctrl+Alt+Del") {
-                            session.sendCAD()
-                            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-                        }
-                        Button(session.layoutMode == .terminal ? "Show Desktop" : "Terminal") {
-                            if session.layoutMode == .terminal {
-                                session.showDesktop()
-                            } else {
-                                session.openTerminal()
-                            }
-                        }
-                        Button(session.layoutMode == .split ? "Exit Split" : "Split Desktop + Terminal") {
-                            if session.layoutMode == .split {
-                                session.showDesktop()
-                            } else {
-                                session.openSplitTerminal()
-                            }
-                        }
-                        ForEach(session.monitorChoices, id: \.storageKey) { choice in
-                            Button(monitorMenuTitle(choice)) {
-                                bumpHUD()
-                                session.selectMonitor(choice)
-                            }
-                        }
-                        if session.displays.count <= 1 {
-                            Button("Refresh Displays") { session.refreshDisplays() }
-                        }
-                        ForEach(SessionQuality.allCases) { quality in
-                            Button(quality.title) { session.setQuality(quality) }
-                        }
-                        Button("Customize Top Toolbar") { showToolbarCustomize = true }
-                        Button("File Transfer") { showFileTransfer = true }
-                        Button("Restart Machine", role: .destructive) { confirmRestart = true }
-                        Button("Diagnostics") { showDiagnostics = true }
-                        Button("Main Menu") { showMainMenu = true }
-                        Button("Return to Console") {
-                            model.closeSessionUI()
-                        }
-                        Button("Disconnect", role: .destructive) {
-                            if let local = model.localSessions.first(where: { $0.targetID == session.launch.targetID }) {
-                                model.endLocalSession(local)
-                            } else {
-                                session.endSession()
-                            }
-                            dismiss()
-                        }
+                    Button {
+                        bumpHUD()
+                        showSessionMenu = true
                     } label: {
                         Image(systemName: "ellipsis.circle.fill")
                             .font(.title3)
                             .padding(8)
                     }
+                    .accessibilityLabel("Session menu")
                 }
                 .padding(8)
             }
@@ -698,4 +709,51 @@ struct SessionHostView: View {
 @MainActor
 final class SessionHolder: ObservableObject {
     @Published var session: SessionClient?
+}
+
+private struct SessionTelemetryOverlay: View {
+    @ObservedObject var live: SessionLiveState
+    var statusCaption: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(live.performance.pillTitle)
+                .font(.caption2.monospacedDigit())
+                .lineLimit(1)
+                .frame(width: SessionHUDLayout.telemetryPillWidth, alignment: .center)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+            Text(statusCaption)
+                .font(.caption2)
+                .lineLimit(1)
+                .frame(width: SessionHUDLayout.statusPillMaxWidth, alignment: .trailing)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+        }
+    }
+}
+
+private struct SessionConnectingOverlay: View {
+    @ObservedObject var session: SessionClient
+    @ObservedObject var live: SessionLiveState
+    var hidden: Bool
+
+    var body: some View {
+        if !hidden && live.framebufferImage == nil {
+            VStack(spacing: 12) {
+                if !session.connectionFailed {
+                    ProgressView()
+                }
+                Text(session.connectionFailed ? "Could not connect" : "Connecting to \(session.launch.title)…")
+                    .font(.headline)
+                Text(session.status)
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(18)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        }
+    }
 }

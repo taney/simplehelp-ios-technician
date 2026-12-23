@@ -23,12 +23,15 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.5`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.6`**
 
 ---
 
-## Highlights in `v2.1.5`
+## Highlights in `v2.1.6`
 
+- **Stable Session Menu** — The session menu is a sheet with Disconnect pinned at the top, and live video frames no longer rebuild it or snap its scroll position.
+- **Pan and Zoom Stay Put** — Routine frame updates no longer reset the remote canvas zoom or scroll position.
+- **Monitor Choice Sticks** — Monitor 2 and All Monitors keep the selected display when screen metadata arrives, and tiles render in either virtual-desktop or local coordinates.
 - **Monitor Switching Redraws the Canvas** — Choosing Monitor 1, Monitor 2, or All clears the previous desktop, requests that display’s grab area, and fits the viewport. The Monitor button keeps its label, and the menu shows each display’s resolution.
 - **View-Only Mode** — Start a session view-only from the machine list, Machine Detail, or Settings. The session toolbar can lock or unlock control, and view-only blocks remote mouse, keyboard, shortcut, Ctrl+Alt+Del, and paste input while pan, zoom, and monitor switching stay available.
 - **Always-Visible Monitor Switcher** — The Monitor control stays on the session toolbar even when SimpleHelp reports one display, shows the detected resolution, and can refresh the display list.
@@ -194,6 +197,11 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.6
+- The session menu stays open while the remote desktop updates, and Disconnect stays pinned at the top.
+- Pan and zoom are preserved across live frame updates.
+- Monitor switching keeps the selected display, and Monitor 2 and All Monitors draw incoming tiles instead of going black.
 
 ### v2.1.5 (build 93)
 - **Download:** [SimpleHelpTech-v2.1.5-b93-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.5-b93/SimpleHelpTech-v2.1.5-b93-unsigned.ipa) · [Release page](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.5-b93)

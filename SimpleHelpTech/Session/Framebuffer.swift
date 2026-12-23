@@ -38,15 +38,17 @@ final class Framebuffer {
     }
 
     @discardableResult
-    func draw(tile: ScreenTile, display: RemoteDisplay, scaleFactor: CGFloat? = nil) -> Bool {
+    func draw(tile: ScreenTile, display: RemoteDisplay, scaleFactor: CGFloat? = nil, coordinatesAreLocal: Bool = false) -> Bool {
         guard let context else { return false }
         guard let image = UIImage(data: tile.pngData)?.cgImage else { return false }
         let scale = max(scaleFactor ?? display.scaleFactor, 0.01)
         let destWidth = CGFloat(image.width) / scale
         let destHeight = CGFloat(image.height) / scale
-        let destX = CGFloat(tile.x - display.logicalBounds.x)
+        let originX = coordinatesAreLocal ? 0 : display.logicalBounds.x
+        let originY = coordinatesAreLocal ? 0 : display.logicalBounds.y
+        let destX = CGFloat(tile.x - originX)
         // CGContext origin is bottom-left; remote tiles use top-left.
-        let destY = CGFloat(height) - CGFloat(tile.y - display.logicalBounds.y) - destHeight
+        let destY = CGFloat(height) - CGFloat(tile.y - originY) - destHeight
         let tileRect = CGRect(x: destX, y: destY, width: destWidth, height: destHeight)
         let canvas = CGRect(x: 0, y: 0, width: width, height: height)
         guard tileRect.intersects(canvas) else { return false }

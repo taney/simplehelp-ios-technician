@@ -98,6 +98,25 @@ final class MonitorViewportMemory {
     }
 }
 
+enum TileCoordinateSpace: Equatable {
+    case absolute
+    case local
+}
+
+enum CanvasViewportPolicy {
+    static func shouldResetViewport(previousSize: CGSize, nextSize: CGSize, monitorChanged: Bool, userRequestedFit: Bool) -> Bool {
+        monitorChanged || userRequestedFit || (previousSize != .zero && previousSize != nextSize)
+    }
+
+    static func shouldRefitAfterLayout(containerSizeChanged: Bool, fitMode: Bool) -> Bool {
+        containerSizeChanged && fitMode
+    }
+}
+
+enum SessionChromeIsolation {
+    static func menuRebuildsOnTelemetryTick() -> Bool { false }
+}
+
 enum DisplayGeometry {
     static let allMonitorsIndex = -1
 
@@ -197,6 +216,21 @@ enum DisplayGeometry {
             if displays.indices.contains(index) { return displays[index] }
             return displays.first
         }
+    }
+
+    static func retainedChoice(_ choice: MonitorChoice, displays: [RemoteDisplay]) -> MonitorChoice {
+        _ = displays
+        return choice
+    }
+
+    static func tileCoordinateSpace(tileX: Int, tileY: Int, display: RemoteDisplay, current: TileCoordinateSpace) -> TileCoordinateSpace {
+        let bounds = display.logicalBounds
+        let absolute = tileX >= bounds.x && tileY >= bounds.y && tileX < bounds.maxX && tileY < bounds.maxY
+        let local = tileX >= 0 && tileY >= 0 && tileX < bounds.width && tileY < bounds.height
+        if absolute && !local { return .absolute }
+        if local && !absolute { return .local }
+        if absolute { return current }
+        return current
     }
 
     static func resolvedChoice(_ choice: MonitorChoice, displays: [RemoteDisplay]) -> MonitorChoice {

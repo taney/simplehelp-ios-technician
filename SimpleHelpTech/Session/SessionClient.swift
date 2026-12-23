@@ -34,8 +34,15 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     @Published var monitorChoice: MonitorChoice = .display(0)
     @Published var monitorSwitchGeneration = 0
     @Published var quality: SessionQuality = SessionQuality.load()
-    @Published var performance = SessionPerformance()
-    @Published var framebufferImage: UIImage?
+    let live = SessionLiveState()
+    var performance: SessionPerformance {
+        get { live.performance }
+        set { live.performance = newValue }
+    }
+    var framebufferImage: UIImage? {
+        get { live.framebufferImage }
+        set { live.framebufferImage = newValue }
+    }
     @Published var needsMachinePassword = false
     @Published var machinePasswordError = false
     @Published var rememberedMachinePassword = ""
@@ -45,7 +52,11 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     @Published var layoutMode: SessionLayoutMode = .desktop
     @Published var inputMode: SessionInputMode = .trackpad
     @Published var isViewOnly = false
-    @Published var cursor = CGPoint(x: 40, y: 40)
+    var cursor: CGPoint {
+        get { live.cursor }
+        set { live.cursor = newValue }
+    }
+    private var tileCoordinatesAreLocal = false
     @Published var terminalBytesReceived = 0
     @Published var terminalShell = 0
     @Published var cadStatus = ""
@@ -197,6 +208,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
         guard let display = selectedDisplay else { return }
         monitorSwitchGeneration += 1
+        tileCoordinatesAreLocal = false
         framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height, clear: true)
         cursor = CGPoint(x: 40, y: 40)
         publishFramebuffer(force: true)
@@ -227,7 +239,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             return
         }
         cursor = CGPoint(x: mapped.localX, y: mapped.localY)
-        performance.noteInput()
+        live.noteInput()
         let payload = SessionMessages.mouseMove(x: mapped.remoteX, y: mapped.remoteY)
         if Date().timeIntervalSince(lastMoveLog) > 0.25 {
             lastMoveLog = Date()
@@ -243,7 +255,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             return
         }
         cursor = CGPoint(x: mapped.localX, y: mapped.localY)
-        performance.noteInput()
+        live.noteInput()
         let payload = SessionMessages.mouseButton(down: down, button: button, native: native, x: mapped.remoteX, y: mapped.remoteY)
         logMouse(down ? "DOWN" : "UP", payload: payload, localX: mapped.localX, localY: mapped.localY)
         enqueueMouse(payload)
@@ -253,7 +265,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         guard allowsRemoteInput(.scroll) else { return }
         guard amount != 0 else { return }
         DiagnosticsLog.shared.log("mouse", "WHEEL amount=\(amount)")
-        performance.noteInput()
+        live.noteInput()
         enqueueMouse(SessionMessages.mouseWheel(amount))
     }
 
@@ -265,13 +277,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     func sendMappedKey(_ vk: Int, pressed: Bool, modifier: Int, andRelease: Bool = false) {
         guard allowsRemoteInput(.keyboard) else { return }
-        performance.noteInput()
+        live.noteInput()
         Task { try? await sendSession(subplane: 0, payload: JavaKeyMapper.mappedKeyMessage(javaKeycode: vk, pressed: pressed, modifier: modifier, andRelease: andRelease)) }
     }
 
     func sendChord(_ steps: [(vk: Int, pressed: Bool, modifier: Int, andRelease: Bool)]) {
         guard allowsRemoteInput(.shortcut) else { return }
-        performance.noteInput()
+        live.noteInput()
         Task {
             for step in steps {
                 try? await sendSession(
@@ -364,7 +376,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     func sendUnicode(_ text: String, modifier: Int = 0) {
         guard allowsRemoteInput(.keyboard) else { return }
-        performance.noteInput()
+        live.noteInput()
         for scalar in text.unicodeScalars {
             let message = JavaKeyMapper.unicodeKeyMessage(codePoint: Int(scalar.value), pressed: true, modifier: modifier, andRelease: true)
             Task { try? await sendSession(subplane: 0, payload: message) }
@@ -819,9 +831,11 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         case SHMsg.screenSizePacket:
             displays = DisplayGeometry.parse(payload)
             note(DisplayGeometry.diagnosticNote(for: payload, displays: displays))
-            monitorChoice = DisplayGeometry.resolvedChoice(monitorChoice, displays: displays)
+            monitorChoice = DisplayGeometry.retainedChoice(monitorChoice, displays: displays)
             if case .display(let index) = monitorChoice {
                 selectedDisplayIndex = index
+            } else if case .all = monitorChoice {
+                selectedDisplayIndex = DisplayGeometry.allMonitorsIndex
             }
             if let display = selectedDisplay {
                 framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height)
@@ -844,8 +858,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             let frame = try SHWBDecoder.decode(data)
             guard let display = selectedDisplay else { return }
             for tile in frame.tiles {
+                let mapped = mappedTile(tile, display: display)
                 let scale = DisplayGeometry.scaleFactor(forTileX: tile.x, y: tile.y, displays: displays, fallback: display)
-                if framebuffer.draw(tile: tile, display: display, scaleFactor: scale) {
+                if framebuffer.draw(tile: mapped, display: display, scaleFactor: scale, coordinatesAreLocal: tileCoordinatesAreLocal) {
                     DiagnosticsLog.shared.tilesDrawn += 1
                 }
             }
@@ -865,7 +880,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
         guard !png.isEmpty else { return }
         let scale = DisplayGeometry.scaleFactor(forTileX: x, y: y, displays: displays, fallback: display)
-        if framebuffer.draw(tile: ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display, scaleFactor: scale) {
+        let mapped = mappedTile(ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display)
+        if framebuffer.draw(tile: mapped, display: display, scaleFactor: scale, coordinatesAreLocal: tileCoordinatesAreLocal) {
             DiagnosticsLog.shared.tilesDrawn += 1
             publishFramebuffer()
         }
@@ -978,6 +994,17 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         return ""
     }
 
+    private func mappedTile(_ tile: ScreenTile, display: RemoteDisplay) -> ScreenTile {
+        let space = DisplayGeometry.tileCoordinateSpace(
+            tileX: tile.x,
+            tileY: tile.y,
+            display: display,
+            current: tileCoordinatesAreLocal ? .local : .absolute
+        )
+        tileCoordinatesAreLocal = space == .local
+        return tile
+    }
+
     private func requestGrab() async {
         guard let display = selectedDisplay else { return }
         try? await sendSession(subplane: 1, payload: DisplayGeometry.grabPayload(for: display, quality: quality))
@@ -1048,7 +1075,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
         pendingFramebufferPublish = false
         lastFramebufferPublish = Date()
-        performance.noteFrame()
+        live.noteFrame()
         if let image = framebuffer.image {
             framebufferImage = UIImage(cgImage: image)
         }
