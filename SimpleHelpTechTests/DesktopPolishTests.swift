@@ -129,6 +129,72 @@ final class ShortcutBarPersistenceTests: XCTestCase {
 
         defaults.removePersistentDomain(forName: suite)
     }
+
+    func testTopToolbarAndBottomButtonsPersistIndependently() {
+        let suite = "simplehelp.bars.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+
+        var shortcuts = ShortcutBarStore.load(from: defaults)
+        shortcuts.toggleHidden(.f12)
+        shortcuts.move(from: IndexSet(integer: 0), to: 3)
+        ShortcutBarStore.save(shortcuts, to: defaults)
+
+        var toolbar = SessionToolbarStore.load(from: defaults)
+        XCTAssertEqual(toolbar.order, SessionToolbarItem.defaultOrder)
+        XCTAssertTrue(toolbar.hidden.isEmpty)
+        toolbar.toggleHidden(.cad)
+        toolbar.toggleHidden(.files)
+        toolbar.move(from: IndexSet(integer: 0), to: 4)
+        SessionToolbarStore.save(toolbar, to: defaults)
+
+        let reloadedShortcuts = ShortcutBarStore.load(from: defaults)
+        let reloadedToolbar = SessionToolbarStore.load(from: defaults)
+        XCTAssertTrue(reloadedShortcuts.hidden.contains(.f12))
+        XCTAssertEqual(reloadedShortcuts.order[2], .escape)
+        XCTAssertFalse(reloadedShortcuts.hidden.contains(.cad))
+        XCTAssertTrue(reloadedToolbar.hidden.contains(.cad))
+        XCTAssertTrue(reloadedToolbar.hidden.contains(.files))
+        XCTAssertFalse(reloadedToolbar.visibleItems.contains(.cad))
+        XCTAssertEqual(reloadedToolbar.order[3], .inputMode)
+        XCTAssertFalse(reloadedToolbar.hidden.contains(.keyboard))
+
+        var resetToolbar = reloadedToolbar
+        resetToolbar = .default
+        SessionToolbarStore.save(resetToolbar, to: defaults)
+        XCTAssertEqual(SessionToolbarStore.load(from: defaults), .default)
+        XCTAssertTrue(ShortcutBarStore.load(from: defaults).hidden.contains(.f12))
+
+        var resetShortcuts = ShortcutBarStore.load(from: defaults)
+        resetShortcuts = .default
+        ShortcutBarStore.save(resetShortcuts, to: defaults)
+        XCTAssertEqual(ShortcutBarStore.load(from: defaults).order, ShortcutItem.defaultOrder)
+        XCTAssertEqual(SessionToolbarStore.load(from: defaults), .default)
+
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testExistingShortcutCustomizationMigratesWithoutToolbarKeys() {
+        let suite = "simplehelp.migrate.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+
+        defaults.set(["cad", "escape", "tab"], forKey: ShortcutBarStore.orderKey)
+        defaults.set(["f12"], forKey: ShortcutBarStore.hiddenKey)
+        defaults.set(true, forKey: ShortcutBarStore.collapsedKey)
+
+        let shortcuts = ShortcutBarStore.load(from: defaults)
+        XCTAssertEqual(shortcuts.order.first, .cad)
+        XCTAssertTrue(shortcuts.hidden.contains(.f12))
+        XCTAssertTrue(shortcuts.collapsed)
+        XCTAssertEqual(shortcuts.order.count, ShortcutItem.defaultOrder.count)
+
+        let toolbar = SessionToolbarStore.load(from: defaults)
+        XCTAssertEqual(toolbar, .default)
+        XCTAssertNil(defaults.array(forKey: SessionToolbarStore.orderKey))
+
+        defaults.removePersistentDomain(forName: suite)
+    }
 }
 
 final class MachineFavoritesOrderingTests: XCTestCase {

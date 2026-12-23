@@ -41,7 +41,7 @@ struct ShortcutBarView: View {
                         .padding(8)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Customize shortcuts")
+                .accessibilityLabel("Customize bottom buttons")
 
                 Button(action: onHide) {
                     Image(systemName: "keyboard.chevron.compact.down")
@@ -120,7 +120,7 @@ struct ShortcutCustomizeView: View {
         NavigationStack {
             List {
                 Section {
-                    Text("Choose which keys appear above the keyboard. Drag to reorder. The layout is saved on this iPhone.")
+                    Text("Choose which buttons appear on the bottom bar. Drag to reorder. This layout is saved separately from the top toolbar.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -147,7 +147,7 @@ struct ShortcutCustomizeView: View {
                 }
             }
             .environment(\.editMode, .constant(.active))
-            .navigationTitle("Shortcut Bar")
+            .navigationTitle("Customize Bottom Buttons")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

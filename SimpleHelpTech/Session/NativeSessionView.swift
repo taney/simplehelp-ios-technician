@@ -58,7 +58,9 @@ struct SessionHostView: View {
     @State private var fitMode = true
     @State private var keyboardOverlap: CGFloat = 0
     @State private var shortcutPreferences = ShortcutBarStore.load()
+    @State private var toolbarPreferences = SessionToolbarStore.load()
     @State private var showShortcutCustomize = false
+    @State private var showToolbarCustomize = false
     @State private var showFileTransfer = false
     @State private var confirmRestart = false
     @Environment(AppModel.self) private var model
@@ -128,6 +130,9 @@ struct SessionHostView: View {
         }
         .sheet(isPresented: $showShortcutCustomize) {
             ShortcutCustomizeView(preferences: $shortcutPreferences)
+        }
+        .sheet(isPresented: $showToolbarCustomize) {
+            ToolbarCustomizeView(preferences: $toolbarPreferences)
         }
         .sheet(isPresented: $showFileTransfer) {
             FileTransferSheet(session: session)
@@ -283,56 +288,8 @@ struct SessionHostView: View {
         VStack(alignment: .trailing, spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    pillButton(session.inputMode == .trackpad ? "Trackpad" : "Touch", session.inputMode == .trackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") {
-                        session.inputMode = session.inputMode == .trackpad ? .direct : .trackpad
-                    }
-                    pillButton("Keyboard", "keyboard") {
-                        showKeyboard.toggle()
-                        if showKeyboard {
-                            shortcutPreferences.visibleFromHUD = true
-                            ShortcutBarStore.save(shortcutPreferences)
-                        }
-                    }
-                    pillButton("Shortcuts", "command") {
-                        shortcutPreferences.visibleFromHUD.toggle()
-                        ShortcutBarStore.save(shortcutPreferences)
-                    }
-                    if session.displays.count > 1 {
-                        monitorSwitcher
-                    }
-                    qualitySwitcher
-                    pillButton("CAD", "lock.rectangle") {
-                        session.sendCAD()
-                        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-                    }
-                    pillButton("Clipboard", "doc.on.clipboard") { showClipboard = true }
-                    pillButton("Files", "folder") { showFileTransfer = true }
-                    pillButton(fitMode ? "Fit" : "Zoom", fitMode ? "arrow.up.left.and.arrow.down.right" : "plus.magnifyingglass") {
-                        if fitMode {
-                            oneToOneToken += 1
-                            fitMode = false
-                        } else {
-                            fitToken += 1
-                            fitMode = true
-                        }
-                    }
-                    pillButton("1:1", "1.magnifyingglass") {
-                        oneToOneToken += 1
-                        fitMode = false
-                    }
-                    pillButton(session.layoutMode == .terminal ? "Desktop" : "Terminal", "terminal") {
-                        if session.layoutMode == .terminal {
-                            session.showDesktop()
-                        } else {
-                            session.openTerminal()
-                        }
-                    }
-                    pillButton(session.layoutMode == .split ? "Unsplit" : "Split", "rectangle.split.2x1") {
-                        if session.layoutMode == .split {
-                            session.showDesktop()
-                        } else {
-                            session.openSplitTerminal()
-                        }
+                    ForEach(toolbarPreferences.visibleItems) { item in
+                        toolbarControl(item)
                     }
                     Menu {
                         Button("Clipboard") { showClipboard = true }
@@ -362,7 +319,7 @@ struct SessionHostView: View {
                         ForEach(SessionQuality.allCases) { quality in
                             Button(quality.title) { session.setQuality(quality) }
                         }
-                        Button("Customize Shortcuts") { showShortcutCustomize = true }
+                        Button("Customize Top Toolbar") { showToolbarCustomize = true }
                         Button("File Transfer") { showFileTransfer = true }
                         Button("Restart Machine", role: .destructive) { confirmRestart = true }
                         Button("Diagnostics") { showDiagnostics = true }
@@ -424,6 +381,75 @@ struct SessionHostView: View {
                             model.endLocalSession(item)
                         }
                     }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func toolbarControl(_ item: SessionToolbarItem) -> some View {
+        switch item {
+        case .inputMode:
+            pillButton(session.inputMode == .trackpad ? "Trackpad" : "Touch", session.inputMode == .trackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") {
+                session.inputMode = session.inputMode == .trackpad ? .direct : .trackpad
+            }
+        case .keyboard:
+            pillButton("Keyboard", "keyboard") {
+                showKeyboard.toggle()
+                if showKeyboard {
+                    shortcutPreferences.visibleFromHUD = true
+                    ShortcutBarStore.save(shortcutPreferences)
+                }
+            }
+        case .shortcuts:
+            pillButton("Shortcuts", "command") {
+                shortcutPreferences.visibleFromHUD.toggle()
+                ShortcutBarStore.save(shortcutPreferences)
+            }
+        case .monitor:
+            if session.displays.count > 1 {
+                monitorSwitcher
+            }
+        case .quality:
+            qualitySwitcher
+        case .cad:
+            pillButton("CAD", "lock.rectangle") {
+                session.sendCAD()
+                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+            }
+        case .clipboard:
+            pillButton("Clipboard", "doc.on.clipboard") { showClipboard = true }
+        case .files:
+            pillButton("Files", "folder") { showFileTransfer = true }
+        case .fit:
+            pillButton(fitMode ? "Fit" : "Zoom", fitMode ? "arrow.up.left.and.arrow.down.right" : "plus.magnifyingglass") {
+                if fitMode {
+                    oneToOneToken += 1
+                    fitMode = false
+                } else {
+                    fitToken += 1
+                    fitMode = true
+                }
+            }
+        case .oneToOne:
+            pillButton("1:1", "1.magnifyingglass") {
+                oneToOneToken += 1
+                fitMode = false
+            }
+        case .terminal:
+            pillButton(session.layoutMode == .terminal ? "Desktop" : "Terminal", "terminal") {
+                if session.layoutMode == .terminal {
+                    session.showDesktop()
+                } else {
+                    session.openTerminal()
+                }
+            }
+        case .split:
+            pillButton(session.layoutMode == .split ? "Unsplit" : "Split", "rectangle.split.2x1") {
+                if session.layoutMode == .split {
+                    session.showDesktop()
+                } else {
+                    session.openSplitTerminal()
                 }
             }
         }

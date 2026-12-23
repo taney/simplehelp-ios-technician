@@ -28,7 +28,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.hpconnect.SimpleHelpTech
         PRODUCT_NAME: SimpleHelpTech
-        MARKETING_VERSION: "2.1.1"
+        MARKETING_VERSION: "2.1.2"
         CURRENT_PROJECT_VERSION: "2"
         INFOPLIST_FILE: SimpleHelpTech/Info.plist
         GENERATE_INFOPLIST_FILE: NO

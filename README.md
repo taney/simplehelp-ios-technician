@@ -23,7 +23,7 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.1`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.2`**
 
 ---
 
@@ -103,7 +103,7 @@ Every successful push build publishes a [GitHub Release](https://github.com/tane
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.1-b<build>-unsigned.ipa
+unzip SimpleHelpTech-v2.1.2-b<build>-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -175,6 +175,10 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.2
+- The top overflow menu customizes the top toolbar, and the bottom bar customize button customizes the bottom buttons.
+- Top toolbar and bottom button order, visibility, and reset are saved separately. Existing shortcut-bar layouts stay in place.
 
 ### v2.1.1
 - Session telemetry uses fixed-width monospaced digits and sits in its own overlay, so latency and FPS updates no longer shift the toolbar, overflow menu, or top-left Menu button.
