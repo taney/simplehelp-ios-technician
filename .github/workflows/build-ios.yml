@@ -74,8 +74,8 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Run unit tests
-        timeout-minutes: 15
+      - name: Select simulator
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           SIM_ID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')"
@@ -84,14 +84,47 @@ jobs:
             xcrun simctl list devices available
             exit 1
           fi
-          xcodebuild \
-            -project SimpleHelpTech.xcodeproj \
-            -scheme SimpleHelpTech \
-            -destination "id=${SIM_ID}" \
-            -derivedDataPath DerivedDataTests \
-            test \
-            -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 60
+          echo "SIM_ID=${SIM_ID}" >> "${GITHUB_ENV}"
+          echo "Using simulator ${SIM_ID}"
+
+      - name: Build for testing
+        timeout-minutes: 14
+        run: |
+          set -euo pipefail
+          python3 scripts/xcodebuild_watchdog.py 720 build-for-testing.log \
+            xcodebuild \
+              -project SimpleHelpTech.xcodeproj \
+              -scheme SimpleHelpTech \
+              -destination "id=${SIM_ID}" \
+              -derivedDataPath DerivedDataTests \
+              build-for-testing
+
+      - name: Run unit tests
+        timeout-minutes: 14
+        run: |
+          set -euo pipefail
+          status=0
+          python3 scripts/xcodebuild_watchdog.py 720 test.log \
+            xcodebuild \
+              -project SimpleHelpTech.xcodeproj \
+              -scheme SimpleHelpTech \
+              -destination "id=${SIM_ID}" \
+              -derivedDataPath DerivedDataTests \
+              test-without-building \
+              -test-timeouts-enabled YES \
+              -default-test-execution-time-allowance 60 || status=$?
+          xcrun simctl shutdown all || true
+          exit "${status}"
+
+      - name: Upload unit test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-logs
+          path: |
+            test.log
+            build-for-testing.log
+          if-no-files-found: warn
 
       - name: Build unsigned Release app
         run: |
