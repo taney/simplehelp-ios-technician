@@ -30,6 +30,7 @@ struct ShortcutBarView: View {
                         HStack(spacing: 8) {
                             ForEach(preferences.visibleItems) { item in
                                 shortcutButton(item)
+                                    .disabled(session.isViewOnly)
                             }
                         }
                     }

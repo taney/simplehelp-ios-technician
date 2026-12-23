@@ -13,6 +13,7 @@ enum SessionToolbarItem: String, CaseIterable, Identifiable, Codable {
     case oneToOne
     case terminal
     case split
+    case viewOnly
 
     var id: String { rawValue }
 
@@ -30,11 +31,12 @@ enum SessionToolbarItem: String, CaseIterable, Identifiable, Codable {
         case .oneToOne: return "1:1"
         case .terminal: return "Terminal"
         case .split: return "Split"
+        case .viewOnly: return "View-Only"
         }
     }
 
     static let defaultOrder: [SessionToolbarItem] = [
-        .inputMode, .keyboard, .shortcuts, .monitor, .quality, .cad,
+        .viewOnly, .inputMode, .keyboard, .shortcuts, .monitor, .quality, .cad,
         .clipboard, .files, .fit, .oneToOne, .terminal, .split
     ]
 }
@@ -89,13 +91,20 @@ enum SessionToolbarStore {
 
     static func load(from defaults: UserDefaults = .standard) -> SessionToolbarPreferences {
         var prefs = SessionToolbarPreferences.default
-        if let raw = defaults.array(forKey: orderKey) as? [String] {
-            prefs.order = raw.compactMap(SessionToolbarItem.init(rawValue:))
+        let savedOrder = defaults.array(forKey: orderKey) as? [String]
+        if let savedOrder {
+            prefs.order = savedOrder.compactMap(SessionToolbarItem.init(rawValue:))
         }
         if let raw = defaults.array(forKey: hiddenKey) as? [String] {
             prefs.hidden = Set(raw.compactMap(SessionToolbarItem.init(rawValue:)))
         }
         prefs.normalize()
+        if let savedOrder, !savedOrder.contains(SessionToolbarItem.monitor.rawValue) {
+            prefs.hidden.remove(.monitor)
+        }
+        if let savedOrder, !savedOrder.contains(SessionToolbarItem.viewOnly.rawValue) {
+            prefs.hidden.remove(.viewOnly)
+        }
         return prefs
     }
 

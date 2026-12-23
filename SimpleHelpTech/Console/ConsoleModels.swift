@@ -217,13 +217,15 @@ struct SessionLaunch: Identifiable, Hashable {
     var title: String
     var osHint: String
     var startedAt: Date
+    var viewOnly: Bool
 
-    init(id: String = UUID().uuidString, targetID: String, title: String, osHint: String = "", startedAt: Date = Date()) {
+    init(id: String = UUID().uuidString, targetID: String, title: String, osHint: String = "", startedAt: Date = Date(), viewOnly: Bool = false) {
         self.id = id
         self.targetID = targetID
         self.title = title
         self.osHint = osHint
         self.startedAt = startedAt
+        self.viewOnly = viewOnly
     }
 }
 

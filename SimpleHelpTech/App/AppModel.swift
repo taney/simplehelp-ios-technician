@@ -169,9 +169,14 @@ final class AppModel {
         localSessions = []
     }
 
-    func connect(to machine: RemoteMachine) {
+    func connect(to machine: RemoteMachine, viewOnly: Bool? = nil) {
         if machine.online {
-            openSession(targetID: machine.machineID, title: machine.displayName, osHint: machine.os)
+            openSession(
+                targetID: machine.machineID,
+                title: machine.displayName,
+                osHint: machine.os,
+                viewOnly: ViewOnlySettings.initialViewOnly(requested: viewOnly)
+            )
         } else {
             DiagnosticsLog.shared.log("session", "Machine \(machine.displayName) is offline; showing details only")
         }
@@ -193,12 +198,18 @@ final class AppModel {
         return session
     }
 
-    func openSession(targetID: String, title: String, osHint: String = "") {
+    func openSession(targetID: String, title: String, osHint: String = "", viewOnly: Bool? = nil) {
         do {
             let opened = try sessionManager.open(targetID: targetID, title: title)
             localSessions = sessionManager.sessions
             sessionLimitMessage = nil
-            let launch = SessionLaunch(id: opened.id, targetID: targetID, title: title, osHint: osHint)
+            let launch = SessionLaunch(
+                id: opened.id,
+                targetID: targetID,
+                title: title,
+                osHint: osHint,
+                viewOnly: ViewOnlySettings.initialViewOnly(requested: viewOnly)
+            )
             favorites.recordRecent(targetID)
             DiagnosticsLog.shared.log("session", "Opening session UI for \(title) id=\(targetID) live=\(sessionManager.count)")
             sessionLaunch = launch

@@ -102,24 +102,65 @@ enum DisplayGeometry {
     static let allMonitorsIndex = -1
 
     static func parse(_ payload: JSONValue) -> [RemoteDisplay] {
-        (payload["dimensions"].array ?? []).enumerated().compactMap { index, item in
-            let bounds = item["logicalBounds"]
-            let physical = item["physicalSize"]
-            let width = bounds["width"].int ?? 0
-            let height = bounds["height"].int ?? 0
-            guard width > 0, height > 0 else { return nil }
-            return RemoteDisplay(
-                index: index,
-                logicalBounds: DisplayBounds(
-                    x: bounds["x"].int ?? 0,
-                    y: bounds["y"].int ?? 0,
-                    width: width,
-                    height: height
-                ),
-                physicalWidth: physical["width"].int ?? width,
-                physicalHeight: physical["height"].int ?? height
-            )
+        displayEntries(in: payload).enumerated().compactMap { index, item in
+            parseDisplay(item, index: index)
         }
+    }
+
+    static func diagnosticNote(for payload: JSONValue, displays: [RemoteDisplay]) -> String {
+        let summary = displays.map { display in
+            let bounds = display.logicalBounds
+            return "Monitor \(display.index + 1) \(bounds.x),\(bounds.y) \(bounds.width)x\(bounds.height) scale=\(String(format: "%.2f", display.scaleFactor))"
+        }.joined(separator: "; ")
+        if displays.count <= 1 {
+            let keys = payload.object?.keys.sorted().joined(separator: ",") ?? ""
+            return "SCREEN_SIZE_PACKET displays=\(displays.count) \(summary) keys=\(keys)"
+        }
+        return "SCREEN_SIZE_PACKET displays=\(displays.count) \(summary)"
+    }
+
+    private static func displayEntries(in payload: JSONValue) -> [JSONValue] {
+        for key in ["dimensions", "displays", "screens", "monitors"] {
+            if let array = payload[key].array, !array.isEmpty {
+                return array
+            }
+        }
+        return []
+    }
+
+    private static func parseDisplay(_ item: JSONValue, index: Int) -> RemoteDisplay? {
+        let bounds = firstObject(item, keys: ["logicalBounds", "bounds", "rect"]) ?? item
+        let width = bounds["width"].int ?? bounds["w"].int ?? 0
+        let height = bounds["height"].int ?? bounds["h"].int ?? 0
+        guard width > 0, height > 0 else { return nil }
+        let scale = number(item["scaleFactor"]) ?? number(item["scale"]) ?? number(item["dpi"]).map { $0 > 10 ? $0 / 96 : $0 }
+        let physical = firstObject(item, keys: ["physicalSize", "physical"])
+        let physicalWidth = physical?["width"].int ?? scale.map { Int((Double(width) * $0).rounded()) } ?? width
+        let physicalHeight = physical?["height"].int ?? scale.map { Int((Double(height) * $0).rounded()) } ?? height
+        return RemoteDisplay(
+            index: index,
+            logicalBounds: DisplayBounds(
+                x: bounds["x"].int ?? 0,
+                y: bounds["y"].int ?? 0,
+                width: width,
+                height: height
+            ),
+            physicalWidth: physicalWidth,
+            physicalHeight: physicalHeight
+        )
+    }
+
+    private static func number(_ value: JSONValue) -> Double? {
+        if let int = value.int { return Double(int) }
+        if let string = value.string { return Double(string) }
+        return nil
+    }
+
+    private static func firstObject(_ item: JSONValue, keys: [String]) -> JSONValue? {
+        for key in keys where item[key].object != nil {
+            return item[key]
+        }
+        return nil
     }
 
     static func unionBounds(of displays: [RemoteDisplay]) -> DisplayBounds? {

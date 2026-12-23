@@ -43,6 +43,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     @Published var splitTerminal = false
     @Published var layoutMode: SessionLayoutMode = .desktop
     @Published var inputMode: SessionInputMode = .trackpad
+    @Published var isViewOnly = false
     @Published var cursor = CGPoint(x: 40, y: 40)
     @Published var terminalBytesReceived = 0
     @Published var terminalShell = 0
@@ -98,6 +99,24 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         self.osName = launch.osHint
         self.rememberedMachinePassword = keychain.readMachinePassword(machineID: launch.targetID) ?? ""
         self.quality = SessionQuality.load()
+        self.isViewOnly = launch.viewOnly
+    }
+
+    func setViewOnly(_ enabled: Bool) {
+        if enabled {
+            releaseLatchedSuperKey()
+        }
+        isViewOnly = enabled
+        note(enabled ? "View-only enabled" : "View-only disabled")
+    }
+
+    func refreshDisplays() {
+        note("Refresh displays; requesting SCREEN_FORCE_RESEND_ALL")
+        Task { try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenForceResendAll]) }
+    }
+
+    private func allowsRemoteInput(_ kind: RemoteInputKind) -> Bool {
+        !ViewOnlyPolicy.blocks(kind, viewOnly: isViewOnly)
     }
 
     func connect() {
@@ -194,6 +213,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendMouseMove(x: Int, y: Int) {
+        guard allowsRemoteInput(.mouseMove) else { return }
         guard let mapped = mappedMousePoint(x: x, y: y) else {
             DiagnosticsLog.shared.log("mouse", "MOVE skipped; canvas bounds not ready x=\(x) y=\(y)")
             return
@@ -209,6 +229,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendMouseButton(down: Bool, button: Int, native: Int, x: Int, y: Int) {
+        guard allowsRemoteInput(down ? .mouseClick : .drag) else { return }
         guard let mapped = mappedMousePoint(x: x, y: y) else {
             DiagnosticsLog.shared.log("mouse", "\(down ? "DOWN" : "UP") skipped; canvas bounds not ready x=\(x) y=\(y)")
             return
@@ -221,6 +242,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendWheel(_ amount: Int) {
+        guard allowsRemoteInput(.scroll) else { return }
         guard amount != 0 else { return }
         DiagnosticsLog.shared.log("mouse", "WHEEL amount=\(amount)")
         performance.noteInput()
@@ -234,11 +256,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendMappedKey(_ vk: Int, pressed: Bool, modifier: Int, andRelease: Bool = false) {
+        guard allowsRemoteInput(.keyboard) else { return }
         performance.noteInput()
         Task { try? await sendSession(subplane: 0, payload: JavaKeyMapper.mappedKeyMessage(javaKeycode: vk, pressed: pressed, modifier: modifier, andRelease: andRelease)) }
     }
 
     func sendChord(_ steps: [(vk: Int, pressed: Bool, modifier: Int, andRelease: Bool)]) {
+        guard allowsRemoteInput(.shortcut) else { return }
         performance.noteInput()
         Task {
             for step in steps {
@@ -256,6 +280,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendShortcut(_ item: ShortcutItem, modifiers: StickyModifiers) {
+        guard allowsRemoteInput(.shortcut) else { return }
         switch item {
         case .escape:
             sendMappedKey(JavaKeyMapper.escape, pressed: true, modifier: modifiers.mask, andRelease: true)
@@ -330,6 +355,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendUnicode(_ text: String, modifier: Int = 0) {
+        guard allowsRemoteInput(.keyboard) else { return }
         performance.noteInput()
         for scalar in text.unicodeScalars {
             let message = JavaKeyMapper.unicodeKeyMessage(codePoint: Int(scalar.value), pressed: true, modifier: modifier, andRelease: true)
@@ -338,6 +364,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func typeText(_ text: String) {
+        guard allowsRemoteInput(.typedText) else { return }
         let events = TypedInput.events(for: text)
         note("Enter as typed \(events.count) keys")
         Task {
@@ -466,6 +493,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendCAD() {
+        guard allowsRemoteInput(.controlAltDelete) else { return }
         cadStatus = "Requesting Ctrl+Alt+Del…"
         Task {
             await sendAsync(
@@ -542,6 +570,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendClipboard(paste: Bool) {
+        if paste {
+            guard allowsRemoteInput(.paste) else { return }
+        }
         let text = UIPasteboard.general.string ?? ""
         Task {
             try? await sendSession(subplane: 2, payload: [
@@ -556,6 +587,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func sendTerminal(_ data: String) {
+        guard allowsRemoteInput(.terminal) else { return }
         startTerminalIfNeeded()
         guard setupComplete, terminalStarted else {
             note("TERMINAL_COMMAND skipped; waiting for SOCKET_PASSWORDOK")
@@ -778,7 +810,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         switch type {
         case SHMsg.screenSizePacket:
             displays = DisplayGeometry.parse(payload)
-            note("SCREEN_SIZE_PACKET displays=\(displays.count)")
+            note(DisplayGeometry.diagnosticNote(for: payload, displays: displays))
             monitorChoice = DisplayGeometry.resolvedChoice(monitorChoice, displays: displays)
             if case .display(let index) = monitorChoice {
                 selectedDisplayIndex = index

@@ -61,6 +61,7 @@ struct SessionHostView: View {
     @State private var toolbarPreferences = SessionToolbarStore.load()
     @State private var showShortcutCustomize = false
     @State private var showToolbarCustomize = false
+    @State private var confirmUnlockViewOnly = false
     @State private var showFileTransfer = false
     @State private var confirmRestart = false
     @Environment(AppModel.self) private var model
@@ -112,6 +113,28 @@ struct SessionHostView: View {
                     .padding(.trailing, 10)
                     .zIndex(11)
                     .allowsHitTesting(false)
+            }
+            .overlay(alignment: .top) {
+                if session.isViewOnly {
+                    Button {
+                        confirmUnlockViewOnly = true
+                    } label: {
+                        Label("View-Only", systemImage: "eye.fill")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, toolbarExpanded ? 62 : 56)
+                    .accessibilityLabel("View-Only is on. Tap to allow control.")
+                }
+            }
+            .confirmationDialog("Allow remote control?", isPresented: $confirmUnlockViewOnly, titleVisibility: .visible) {
+                Button("Unlock Control") { session.setViewOnly(false) }
+                Button("Keep View-Only", role: .cancel) {}
+            } message: {
+                Text("View-Only blocks mouse, keyboard, shortcuts, and paste until you unlock control.")
             }
         }
         .statusBarHidden(true)
@@ -216,6 +239,7 @@ struct SessionHostView: View {
                     }
                 )
                 .padding(.bottom, showKeyboard ? 0 : 0)
+                .opacity(session.isViewOnly ? 0.45 : 1)
             }
         }
     }
@@ -311,10 +335,11 @@ struct SessionHostView: View {
                                 session.openSplitTerminal()
                             }
                         }
-                        if session.displays.count > 1 {
-                            ForEach(session.monitorChoices, id: \.storageKey) { choice in
-                                Button(choice.pillTitle) { session.selectMonitor(choice) }
-                            }
+                        ForEach(session.monitorChoices, id: \.storageKey) { choice in
+                            Button(choice.pillTitle) { session.selectMonitor(choice) }
+                        }
+                        if session.displays.count <= 1 {
+                            Button("Refresh Displays") { session.refreshDisplays() }
                         }
                         ForEach(SessionQuality.allCases) { quality in
                             Button(quality.title) { session.setQuality(quality) }
@@ -393,6 +418,18 @@ struct SessionHostView: View {
             pillButton(session.inputMode == .trackpad ? "Trackpad" : "Touch", session.inputMode == .trackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") {
                 session.inputMode = session.inputMode == .trackpad ? .direct : .trackpad
             }
+        case .viewOnly:
+            Button {
+                bumpHUD()
+                session.setViewOnly(!session.isViewOnly)
+            } label: {
+                Label(session.isViewOnly ? "View-Only" : "Control", systemImage: session.isViewOnly ? "eye.fill" : "eye")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(session.isViewOnly ? Color.orange : Color.secondary)
+            .controlSize(.small)
+            .accessibilityLabel(session.isViewOnly ? "View-Only is on" : "Turn on View-Only")
         case .keyboard:
             pillButton("Keyboard", "keyboard") {
                 showKeyboard.toggle()
@@ -401,15 +438,17 @@ struct SessionHostView: View {
                     ShortcutBarStore.save(shortcutPreferences)
                 }
             }
+            .disabled(session.isViewOnly)
+            .opacity(session.isViewOnly ? 0.45 : 1)
         case .shortcuts:
             pillButton("Shortcuts", "command") {
                 shortcutPreferences.visibleFromHUD.toggle()
                 ShortcutBarStore.save(shortcutPreferences)
             }
+            .disabled(session.isViewOnly)
+            .opacity(session.isViewOnly ? 0.45 : 1)
         case .monitor:
-            if session.displays.count > 1 {
-                monitorSwitcher
-            }
+            monitorSwitcher
         case .quality:
             qualitySwitcher
         case .cad:
@@ -417,6 +456,8 @@ struct SessionHostView: View {
                 session.sendCAD()
                 UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
             }
+            .disabled(session.isViewOnly)
+            .opacity(session.isViewOnly ? 0.45 : 1)
         case .clipboard:
             pillButton("Clipboard", "doc.on.clipboard") { showClipboard = true }
         case .files:
@@ -457,24 +498,42 @@ struct SessionHostView: View {
 
     private var monitorSwitcher: some View {
         Menu {
-            ForEach(session.monitorChoices, id: \.storageKey) { choice in
-                Button {
-                    session.selectMonitor(choice)
-                } label: {
-                    if session.monitorChoice == choice {
-                        Label(choice.pillTitle, systemImage: "checkmark")
-                    } else {
-                        Text(choice.pillTitle)
+            if session.displays.count > 1 {
+                ForEach(session.monitorChoices, id: \.storageKey) { choice in
+                    Button {
+                        session.selectMonitor(choice)
+                    } label: {
+                        if session.monitorChoice == choice {
+                            Label(choice.pillTitle, systemImage: "checkmark")
+                        } else {
+                            Text(choice.pillTitle)
+                        }
                     }
                 }
+            } else if let display = session.displays.first {
+                Text(display.title)
+                Button("Refresh Displays") { session.refreshDisplays() }
+            } else {
+                Text("No displays reported yet")
+                Button("Refresh Displays") { session.refreshDisplays() }
             }
         } label: {
-            Label(session.monitorChoice.pillTitle, systemImage: "display.2")
+            Label(monitorSwitcherTitle, systemImage: "display.2")
                 .font(.caption.weight(.semibold))
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
         .accessibilityLabel("Switch monitor")
+    }
+
+    private var monitorSwitcherTitle: String {
+        if session.displays.count > 1 {
+            return session.monitorChoice.pillTitle
+        }
+        if let display = session.displays.first {
+            return "Monitor 1 \(display.logicalBounds.width)×\(display.logicalBounds.height)"
+        }
+        return "Monitor 1"
     }
 
     private var qualitySwitcher: some View {

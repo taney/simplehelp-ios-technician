@@ -118,6 +118,10 @@ struct MachineBrowserView: View {
                             selectedMachine = machine
                             model.connect(to: machine)
                         },
+                        onConnectViewOnly: {
+                            selectedMachine = machine
+                            model.connect(to: machine, viewOnly: true)
+                        },
                         onDetails: {
                             selectedMachine = machine
                             inspectorMachine = model.console.liveMachine(id: machine.machineID) ?? machine
@@ -127,6 +131,22 @@ struct MachineBrowserView: View {
                         }
                     )
                     .padding(.leading, CGFloat(depth) * 16)
+                    .contextMenu {
+                        if machine.online {
+                            Button("Connect") {
+                                selectedMachine = machine
+                                model.connect(to: machine)
+                            }
+                            Button("Connect View-Only") {
+                                selectedMachine = machine
+                                model.connect(to: machine, viewOnly: true)
+                            }
+                        }
+                        Button("Details") {
+                            selectedMachine = machine
+                            inspectorMachine = model.console.liveMachine(id: machine.machineID) ?? machine
+                        }
+                    }
                 }
             }
         }
@@ -285,6 +305,7 @@ struct MachineRow: View {
     let machine: RemoteMachine
     var pinned: Bool = false
     let onConnect: () -> Void
+    var onConnectViewOnly: () -> Void = {}
     let onDetails: () -> Void
     var onTogglePin: () -> Void = {}
 
@@ -346,6 +367,12 @@ struct MachineRow: View {
                     .tint(.green)
             }
         }
+        .contextMenu {
+            if machine.online {
+                Button("Connect", action: onConnect)
+                Button("Connect View-Only", action: onConnectViewOnly)
+            }
+        }
     }
 
     private var metaLine: String {
@@ -386,6 +413,12 @@ struct MachineInspectorView: View {
                     model.connect(to: current)
                 } label: {
                     Label("Connect", systemImage: "display")
+                }
+                .disabled(!current.online)
+                Button {
+                    model.connect(to: current, viewOnly: true)
+                } label: {
+                    Label("Connect View-Only", systemImage: "eye")
                 }
                 .disabled(!current.online)
                 Button {

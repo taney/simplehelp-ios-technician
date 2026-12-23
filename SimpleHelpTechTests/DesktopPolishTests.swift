@@ -156,7 +156,7 @@ final class ShortcutBarPersistenceTests: XCTestCase {
         XCTAssertTrue(reloadedToolbar.hidden.contains(.cad))
         XCTAssertTrue(reloadedToolbar.hidden.contains(.files))
         XCTAssertFalse(reloadedToolbar.visibleItems.contains(.cad))
-        XCTAssertEqual(reloadedToolbar.order[3], .inputMode)
+        XCTAssertEqual(reloadedToolbar.order[3], .viewOnly)
         XCTAssertFalse(reloadedToolbar.hidden.contains(.keyboard))
 
         var resetToolbar = reloadedToolbar

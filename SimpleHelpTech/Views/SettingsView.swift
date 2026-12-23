@@ -5,6 +5,7 @@ struct SettingsView: View {
     @State private var showDiagnostics = false
     @State private var integrationToken = ""
     @State private var tokenSaved = false
+    @AppStorage(ViewOnlySettings.defaultsKey) private var connectViewOnlyByDefault = false
 
     var body: some View {
         Form {
@@ -50,6 +51,12 @@ struct SettingsView: View {
                 Button("Sign Out", role: .destructive) {
                     Task { await model.logout() }
                 }
+            }
+            Section("Remote Sessions") {
+                Toggle("Connect in View-Only Mode by Default", isOn: $connectViewOnlyByDefault)
+                Text("New sessions start in View-Only mode. You can unlock control from the session toolbar.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Security") {
                 Toggle("Require \(model.biometrics.biometryName())", isOn: Binding(

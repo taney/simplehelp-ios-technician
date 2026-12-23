@@ -16,6 +16,10 @@ struct RemoteClickDecision: Equatable {
 }
 
 enum RemoteInputRouter {
+    static func shouldSendRemoteInput(viewOnly: Bool) -> Bool {
+        ViewOnlyPolicy.allowsRemoteInput(viewOnly: viewOnly)
+    }
+
     static func click(for source: RemoteInputSource) -> RemoteClickDecision {
         switch source {
         case .directFinger:

@@ -23,12 +23,14 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.3`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.4`**
 
 ---
 
-## Highlights in `v2.1.3`
+## Highlights in `v2.1.4`
 
+- **View-Only Mode** — Start a session view-only from the machine list, Machine Detail, or Settings. The session toolbar can lock or unlock control, and view-only blocks remote mouse, keyboard, shortcut, Ctrl+Alt+Del, and paste input while pan, zoom, and monitor switching stay available.
+- **Always-Visible Monitor Switcher** — The Monitor control stays on the session toolbar even when SimpleHelp reports one display, shows the detected resolution, and can refresh the display list.
 - **Stable Machine List While Scrolling** — Live SimpleHelp machine events update a silent background store. The Machines list redraws only when a visible row changes, waits until scrolling stops, and restores the last cached fleet for that server on launch.
 - **Independent Customize Top Toolbar & Customize Bottom Buttons** — The top overflow menu opens **Customize Top Toolbar**, and the bottom bar's customize button opens **Customize Bottom Buttons**. Each bar's order, visibility, and reset are saved separately, so changing one never rearranges the other.
 - **Fixed-Width, Anti-Jump Toolbar** — Latency and FPS telemetry uses fixed-width monospaced digits in its own overlay, so live updates no longer shift the toolbar, overflow menu, or top-left Menu button.
@@ -191,6 +193,11 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.4
+- View-Only mode can be chosen before connecting, toggled during a session, and enabled by default in Settings.
+- The Monitor switcher stays visible for single-display sessions and can refresh the reported displays.
+- Display parsing accepts additional SimpleHelp screen packet shapes, including negative monitor origins.
 
 ### v2.1.3 (build 86)
 - **Download:** [SimpleHelpTech-v2.1.3-b86-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.3-b86/SimpleHelpTech-v2.1.3-b86-unsigned.ipa) · [Release page](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.3-b86)
