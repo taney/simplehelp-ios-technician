@@ -45,6 +45,11 @@ final class ConsoleClient: WebTechSocketDelegate {
         store.liveMachine(id: id)
     }
 
+    func setMachinesForTesting(_ machines: [RemoteMachine]) {
+        store.replaceAll(machines)
+        _ = store.flushVisible(force: true)
+    }
+
     func setMachineListScrolling(_ scrolling: Bool) {
         store.setScrolling(scrolling)
         if !scrolling, store.flushAfterScroll() {

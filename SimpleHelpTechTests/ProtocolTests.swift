@@ -454,7 +454,7 @@ final class ConsoleReconnectTests: XCTestCase {
                 return mock
             }
         )
-        console.machines = [
+        console.setMachinesForTesting([
             RemoteMachine(
                 machineID: "SG_HAND",
                 name: "HAND-PAINTERS",
@@ -466,7 +466,7 @@ final class ConsoleReconnectTests: XCTestCase {
                 hostname: "HAND-PAINTERS",
                 wanIP: ""
             )
-        ]
+        ])
 
         console.connect()
         try await waitUntil(timeout: 1) { mocks.count == 1 && mocks[0].sent.count >= 1 }
@@ -526,7 +526,7 @@ final class ConsoleReconnectTests: XCTestCase {
     func testAppModelBackgroundDoesNotSurfaceAbortBanner() {
         let model = AppModel()
         model.isAuthenticated = true
-        model.console.machines = [
+        model.console.setMachinesForTesting([
             RemoteMachine(
                 machineID: "SG_1",
                 name: "GJLATS1 - Terminal Server",
@@ -538,7 +538,7 @@ final class ConsoleReconnectTests: XCTestCase {
                 hostname: "",
                 wanIP: ""
             )
-        ]
+        ])
         model.handleScenePhase(.inactive)
         model.handleScenePhase(.background)
         XCTAssertTrue(model.console.isPaused)
