@@ -56,7 +56,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         get { live.cursor }
         set { live.cursor = newValue }
     }
-    private var tileCoordinatesAreLocal = false
+    private var tilesDrawnSinceSwitch = 0
     @Published var terminalBytesReceived = 0
     @Published var terminalShell = 0
     @Published var cadStatus = ""
@@ -208,17 +208,26 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
         guard let display = selectedDisplay else { return }
         monitorSwitchGeneration += 1
-        tileCoordinatesAreLocal = false
+        tilesDrawnSinceSwitch = 0
         framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height, clear: true)
         cursor = CGPoint(x: 40, y: 40)
         publishFramebuffer(force: true)
         note("Monitor \(resolved.pillTitle) grab=\(display.logicalBounds.width)x\(display.logicalBounds.height) origin=\(display.logicalBounds.x),\(display.logicalBounds.y)")
         let generation = monitorSwitchGeneration
         Task {
-            for payload in DisplayGeometry.monitorSwitchPayloads(for: display, quality: quality) {
-                guard generation == monitorSwitchGeneration else { return }
-                try? await sendSession(subplane: 1, payload: payload)
-            }
+            await sendMonitorSwitch(generation: generation)
+            try? await Task.sleep(for: .milliseconds(900))
+            guard generation == monitorSwitchGeneration, tilesDrawnSinceSwitch == 0 else { return }
+            note("Monitor switch drew no tiles; resending grab and full frame")
+            await sendMonitorSwitch(generation: generation)
+        }
+    }
+
+    private func sendMonitorSwitch(generation: Int) async {
+        guard let display = selectedDisplay else { return }
+        for payload in DisplayGeometry.monitorSwitchPayloads(for: display, quality: quality) {
+            guard generation == monitorSwitchGeneration else { return }
+            try? await sendSession(subplane: 1, payload: payload)
         }
     }
 
@@ -837,10 +846,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             } else if case .all = monitorChoice {
                 selectedDisplayIndex = DisplayGeometry.allMonitorsIndex
             }
-            if let display = selectedDisplay {
+            if selectedDisplay != nil {
+                let display = selectedDisplay!
                 framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height)
                 publishFramebuffer(force: true)
-                Task { await requestGrab() }
+                let generation = monitorSwitchGeneration
+                Task { await sendMonitorSwitch(generation: generation) }
             }
         case SHMsg.screenPacketAsPNG:
             drawJSONTile(payload)
@@ -858,10 +869,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             let frame = try SHWBDecoder.decode(data)
             guard let display = selectedDisplay else { return }
             for tile in frame.tiles {
-                let mapped = mappedTile(tile, display: display)
                 let scale = DisplayGeometry.scaleFactor(forTileX: tile.x, y: tile.y, displays: displays, fallback: display)
-                if framebuffer.draw(tile: mapped, display: display, scaleFactor: scale, coordinatesAreLocal: tileCoordinatesAreLocal) {
+                if framebuffer.draw(tile: tile, display: display, scaleFactor: scale) {
                     DiagnosticsLog.shared.tilesDrawn += 1
+                    tilesDrawnSinceSwitch += 1
                 }
             }
             publishFramebuffer()
@@ -877,12 +888,14 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         var png = Data()
         if let img = payload["img"].string, let decoded = Data(base64Encoded: img) {
             png = decoded
+        } else if let encoded = payload["pngBytes"].string, let decoded = Data(base64Encoded: encoded) {
+            png = decoded
         }
         guard !png.isEmpty else { return }
         let scale = DisplayGeometry.scaleFactor(forTileX: x, y: y, displays: displays, fallback: display)
-        let mapped = mappedTile(ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display)
-        if framebuffer.draw(tile: mapped, display: display, scaleFactor: scale, coordinatesAreLocal: tileCoordinatesAreLocal) {
+        if framebuffer.draw(tile: ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display, scaleFactor: scale) {
             DiagnosticsLog.shared.tilesDrawn += 1
+            tilesDrawnSinceSwitch += 1
             publishFramebuffer()
         }
     }
@@ -992,17 +1005,6 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             return String(decoding: values, as: UTF8.self)
         }
         return ""
-    }
-
-    private func mappedTile(_ tile: ScreenTile, display: RemoteDisplay) -> ScreenTile {
-        let space = DisplayGeometry.tileCoordinateSpace(
-            tileX: tile.x,
-            tileY: tile.y,
-            display: display,
-            current: tileCoordinatesAreLocal ? .local : .absolute
-        )
-        tileCoordinatesAreLocal = space == .local
-        return tile
     }
 
     private func requestGrab() async {

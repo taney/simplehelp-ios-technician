@@ -20,17 +20,17 @@ final class SessionRegressionTests: XCTestCase {
         let local = Framebuffer()
         local.resize(width: 4, height: 4, clear: true)
         XCTAssertEqual(
-            DisplayGeometry.tileCoordinateSpace(tileX: 0, tileY: 0, display: monitor2, current: .absolute),
-            .local
+            DisplayGeometry.canvasOrigin(tileX: 0, tileY: 0, tileWidth: 2, tileHeight: 2, display: monitor2)?.y,
+            0
         )
-        XCTAssertTrue(local.draw(tile: tile(x: 0, y: 0, color: .green), display: monitor2, coordinatesAreLocal: true))
+        XCTAssertTrue(local.draw(tile: tile(x: 0, y: 0, color: .green), display: monitor2))
         XCTAssertEqual(pixel(local, x: 0, y: 0).green, 255)
 
         let absolute = Framebuffer()
         absolute.resize(width: 4, height: 4, clear: true)
         XCTAssertEqual(
-            DisplayGeometry.tileCoordinateSpace(tileX: 4, tileY: 0, display: monitor2, current: .absolute),
-            .absolute
+            DisplayGeometry.canvasOrigin(tileX: 4, tileY: 0, tileWidth: 2, tileHeight: 2, display: monitor2)?.x,
+            0
         )
         XCTAssertTrue(absolute.draw(tile: tile(x: 4, y: 0, color: .blue), display: monitor2))
         XCTAssertEqual(pixel(absolute, x: 0, y: 0).blue, 255)

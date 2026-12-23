@@ -23,12 +23,13 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.6`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.7`**
 
 ---
 
-## Highlights in `v2.1.6`
+## Highlights in `v2.1.7`
 
+- **Stacked Monitor Switching** — Monitor 2 and All Monitors place tiles for both positive and negative vertical origins, pointer drags use that same origin, and a monitor switch resends the grab if no frame arrives.
 - **Stable Session Menu** — The session menu is a sheet with Disconnect pinned at the top, and live video frames no longer rebuild it or snap its scroll position.
 - **Pan and Zoom Stay Put** — Routine frame updates no longer reset the remote canvas zoom or scroll position.
 - **Monitor Choice Sticks** — Monitor 2 and All Monitors keep the selected display when screen metadata arrives, and tiles render in either virtual-desktop or local coordinates.
@@ -197,6 +198,10 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.7
+- Monitor switching places each tile from its own coordinates, including stacked monitors with a negative Y origin.
+- Pointer drags on All Monitors use the virtual-desktop origin, and a switch that draws no frame resends the grab.
 
 ### v2.1.6
 - The session menu stays open while the remote desktop updates, and Disconnect stays pinned at the top.

@@ -223,14 +223,25 @@ enum DisplayGeometry {
         return choice
     }
 
-    static func tileCoordinateSpace(tileX: Int, tileY: Int, display: RemoteDisplay, current: TileCoordinateSpace) -> TileCoordinateSpace {
+    static func canvasOrigin(tileX: Int, tileY: Int, tileWidth: Int, tileHeight: Int, display: RemoteDisplay) -> (x: Int, y: Int)? {
         let bounds = display.logicalBounds
-        let absolute = tileX >= bounds.x && tileY >= bounds.y && tileX < bounds.maxX && tileY < bounds.maxY
-        let local = tileX >= 0 && tileY >= 0 && tileX < bounds.width && tileY < bounds.height
-        if absolute && !local { return .absolute }
-        if local && !absolute { return .local }
-        if absolute { return current }
-        return current
+        let width = max(tileWidth, 1)
+        let height = max(tileHeight, 1)
+        let absoluteX = tileX - bounds.x
+        let absoluteY = tileY - bounds.y
+        let absoluteFits = absoluteX < bounds.width && absoluteY < bounds.height && absoluteX + width > 0 && absoluteY + height > 0
+        let localFits = tileX < bounds.width && tileY < bounds.height && tileX + width > 0 && tileY + height > 0
+        let absoluteInside = tileX < bounds.maxX && tileX + width > bounds.x && tileY < bounds.maxY && tileY + height > bounds.y
+        if absoluteInside && absoluteFits {
+            return (absoluteX, absoluteY)
+        }
+        if localFits {
+            return (tileX, tileY)
+        }
+        if absoluteFits {
+            return (absoluteX, absoluteY)
+        }
+        return nil
     }
 
     static func resolvedChoice(_ choice: MonitorChoice, displays: [RemoteDisplay]) -> MonitorChoice {
