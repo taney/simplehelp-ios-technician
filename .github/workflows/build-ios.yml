@@ -131,12 +131,20 @@ jobs:
               -derivedDataPath DerivedDataTests \
               test-without-building \
               -test-timeouts-enabled YES \
-              -default-test-execution-time-allowance 60 || status=$?
-          xcrun simctl shutdown all || true
+              -default-test-execution-time-allowance 60 \
+              -collect-test-diagnostics never || status=$?
+          python3 - <<'PY'
+          import subprocess
+          try:
+              subprocess.run(["xcrun", "simctl", "shutdown", "all"], check=False, timeout=30)
+          except subprocess.TimeoutExpired:
+              print("simctl shutdown exceeded 30 seconds")
+          PY
           exit "${status}"
 
       - name: Upload unit test logs
         if: always()
+        timeout-minutes: 8
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-logs

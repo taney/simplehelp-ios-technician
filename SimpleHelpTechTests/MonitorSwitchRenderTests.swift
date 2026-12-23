@@ -23,11 +23,16 @@ final class MonitorSwitchRenderTests: XCTestCase {
 
         framebuffer.resize(width: 4, height: 4, clear: true)
         XCTAssertEqual(pixel(framebuffer, x: 0, y: 0).red, 0)
-        XCTAssertFalse(framebuffer.draw(tile: tile(x: 0, y: 0, color: .red), display: monitor2))
+        // Tiles outside Monitor 2's absolute bounds are placed as local coordinates.
+        // Absolute Monitor 2 tiles still land at the origin.
+        XCTAssertTrue(framebuffer.draw(tile: tile(x: 0, y: 0, color: .red), display: monitor2))
+        XCTAssertEqual(pixel(framebuffer, x: 0, y: 0).red, 255)
+        framebuffer.resize(width: 4, height: 4, clear: true)
         XCTAssertTrue(framebuffer.draw(tile: tile(x: 4, y: 0, color: .green), display: monitor2))
         let placed = pixel(framebuffer, x: 0, y: 0)
         XCTAssertEqual(placed.green, 255)
         XCTAssertEqual(placed.red, 0)
+        XCTAssertFalse(framebuffer.draw(tile: tile(x: 20, y: 20, color: .blue), display: monitor2))
     }
 
     func testNegativeMonitorOriginDrawsAtFramebufferOrigin() {
@@ -41,7 +46,10 @@ final class MonitorSwitchRenderTests: XCTestCase {
         framebuffer.resize(width: 4, height: 4, clear: true)
         XCTAssertTrue(framebuffer.draw(tile: tile(x: -4, y: -2, color: .blue), display: left))
         XCTAssertEqual(pixel(framebuffer, x: 0, y: 0).blue, 255)
-        XCTAssertFalse(framebuffer.draw(tile: tile(x: 0, y: 0, color: .red), display: left))
+        framebuffer.resize(width: 4, height: 4, clear: true)
+        XCTAssertTrue(framebuffer.draw(tile: tile(x: 0, y: 0, color: .red), display: left))
+        XCTAssertEqual(pixel(framebuffer, x: 0, y: 0).red, 255)
+        XCTAssertFalse(framebuffer.draw(tile: tile(x: 20, y: 20, color: .green), display: left))
     }
 
     func testAllMonitorsKeepsBothDisplaysInUnionCanvas() {
