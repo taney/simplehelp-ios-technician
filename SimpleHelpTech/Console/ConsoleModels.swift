@@ -40,7 +40,7 @@ struct TechUser: Equatable {
     }
 }
 
-struct RemoteMachine: Identifiable, Hashable {
+struct RemoteMachine: Identifiable, Hashable, Codable {
     var machineID: String
     var name: String
     var online: Bool

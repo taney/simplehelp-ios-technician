@@ -120,7 +120,7 @@ struct MachineBrowserView: View {
                         },
                         onDetails: {
                             selectedMachine = machine
-                            inspectorMachine = machine
+                            inspectorMachine = model.console.liveMachine(id: machine.machineID) ?? machine
                         },
                         onTogglePin: {
                             model.favorites.togglePin(machine.machineID)
@@ -132,7 +132,7 @@ struct MachineBrowserView: View {
         }
         .navigationTitle("Machines")
         .navigationDestination(item: $inspectorMachine) { machine in
-            MachineInspectorView(machine: machine)
+            MachineInspectorView(machine: model.console.liveMachine(id: machine.machineID) ?? machine)
         }
         .searchable(text: $search, prompt: "Search machines")
         .toolbar {
@@ -146,7 +146,8 @@ struct MachineBrowserView: View {
                 }
             }
         }
-        .refreshable { await model.console.reloadMachines() }
+        .refreshable { await model.console.reloadMachines(force: true) }
+        .modifier(MachineListScrollPause())
         .overlay {
             if model.console.machines.isEmpty {
                 ContentUnavailableView("No machines", systemImage: "desktopcomputer", description: Text(model.console.connectionDetail))
@@ -265,6 +266,21 @@ struct MachineBrowserView: View {
     }
 }
 
+private struct MachineListScrollPause: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollPhaseChange { _, phase in
+                let scrolling = phase == .interacting || phase == .decelerating
+                model.console.setMachineListScrolling(scrolling)
+            }
+        } else {
+            content
+        }
+    }
+}
+
 struct MachineRow: View {
     let machine: RemoteMachine
     var pinned: Bool = false
@@ -352,40 +368,45 @@ struct MachineRow: View {
 struct MachineInspectorView: View {
     @Environment(AppModel.self) private var model
     let machine: RemoteMachine
+    @State private var liveMachine: RemoteMachine?
     @State private var lanIPs: [String] = []
     @State private var lanStatus = ""
     @State private var copiedLabel = ""
     @State private var disks: [DiskVolume] = []
     @State private var diskStatus = ""
 
+    private var current: RemoteMachine {
+        liveMachine ?? model.console.liveMachine(id: machine.machineID) ?? machine
+    }
+
     var body: some View {
         List {
             Section {
                 Button {
-                    model.connect(to: machine)
+                    model.connect(to: current)
                 } label: {
                     Label("Connect", systemImage: "display")
                 }
-                .disabled(!machine.online)
+                .disabled(!current.online)
                 Button {
                     model.favorites.togglePin(machine.machineID)
                 } label: {
                     Label(
-                        model.favorites.isPinned(machine.machineID) ? "Unpin Machine" : "Pin Machine",
-                        systemImage: model.favorites.isPinned(machine.machineID) ? "pin.slash" : "pin"
+                        model.favorites.isPinned(current.machineID) ? "Unpin Machine" : "Pin Machine",
+                        systemImage: model.favorites.isPinned(current.machineID) ? "pin.slash" : "pin"
                     )
                 }
             }
             Section("Device Information") {
-                labeled("Status", machine.online ? "Online" : "Offline")
-                labeled("Group", machine.groupPath)
-                labeled("OS", machine.os)
-                labeled("User", machine.consoleUser)
-                copyable("Hostname", machine.hostname)
+                labeled("Status", current.online ? "Online" : "Offline")
+                labeled("Group", current.groupPath)
+                labeled("OS", current.os)
+                labeled("User", current.consoleUser)
+                copyable("Hostname", current.hostname)
                 lanIPRows
-                copyable("WAN IP", machine.wanIP)
+                copyable("WAN IP", current.wanIP)
                 diskRows
-                labeled("Machine ID", machine.machineID)
+                labeled("Machine ID", current.machineID)
                 if !copiedLabel.isEmpty {
                     Text("Copied \(copiedLabel)")
                         .font(.caption)
@@ -403,9 +424,10 @@ struct MachineInspectorView: View {
                 }
             }
         }
-        .navigationTitle(machine.displayName)
+        .navigationTitle(current.displayName)
         .task {
-            lanIPs = machine.lanIPs
+            liveMachine = model.console.liveMachine(id: machine.machineID) ?? machine
+            lanIPs = current.lanIPs
             if lanIPs.isEmpty {
                 lanStatus = model.hasIntegrationAPIToken ? "Looking up LAN IP…" : ""
             }
@@ -418,13 +440,19 @@ struct MachineInspectorView: View {
                 diskStatus = ""
             }
             let remote = await model.fetchMachineLANIPs(machineID: machine.machineID)
-            lanIPs = MachineNetworkInfo.merging(machine.lanIPs, remote)
+            lanIPs = MachineNetworkInfo.merging(current.lanIPs, remote)
             if lanIPs.isEmpty {
                 lanStatus = model.hasIntegrationAPIToken
                     ? "No LAN IP was returned for this machine."
                     : "LAN IP appears when the machine list or Integration API reports local adapters."
             } else {
                 lanStatus = ""
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                liveMachine = model.console.liveMachine(id: machine.machineID) ?? machine
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
     }

@@ -57,7 +57,7 @@ struct SessionMainMenuView: View {
             .searchable(text: $search, prompt: "Search machines")
         }
         .task {
-            await model.console.reloadMachines()
+            await model.console.reloadMachines(force: true)
             await model.reloadToolbox()
         }
     }

@@ -10,9 +10,13 @@ final class ConsoleClient: WebTechSocketDelegate {
     private var conv = 0
     private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
     private var expectingLifecycleDisconnect = false
+    private var store = MachineListStore()
+    private var flushTask: Task<Void, Never>?
+    private var reloadTask: Task<Void, Never>?
+    private let cacheDirectory: URL
 
     var user: TechUser?
-    var machines: [RemoteMachine] = []
+    var machines: [RemoteMachine] { store.published }
     var customers: [SupportCustomer] = []
     var sessions: [SupportSessionInfo] = []
     var connectionDetail = "Disconnected"
@@ -26,12 +30,27 @@ final class ConsoleClient: WebTechSocketDelegate {
         settings: SettingsStore,
         auth: AuthClient,
         urlSession: URLSession,
-        transportFactory: @escaping (URLRequest) -> WebSocketTransporting = { URLSessionWebSocketTransport(request: $0) }
+        transportFactory: @escaping (URLRequest) -> WebSocketTransporting = { URLSessionWebSocketTransport(request: $0) },
+        cacheDirectory: URL = MachineListCache.directory()
     ) {
         self.settings = settings
         self.auth = auth
         self.urlSession = urlSession
         self.transportFactory = transportFactory
+        self.cacheDirectory = cacheDirectory
+        restoreCachedMachines()
+    }
+
+    func liveMachine(id: String) -> RemoteMachine? {
+        store.liveMachine(id: id)
+    }
+
+    func setMachineListScrolling(_ scrolling: Bool) {
+        store.setScrolling(scrolling)
+        if !scrolling, store.flushAfterScroll() {
+            persistPublishedMachines()
+            notify()
+        }
     }
 
     func retry() {
@@ -114,9 +133,11 @@ final class ConsoleClient: WebTechSocketDelegate {
         pending.removeAll()
         outstanding.values.forEach { $0.resume(throwing: AuthError.transport("Console disconnected.")) }
         if !keepLists {
-            machines = []
+            store = MachineListStore()
             customers = []
             sessions = []
+            flushTask?.cancel()
+            reloadTask?.cancel()
         }
     }
 
@@ -128,13 +149,21 @@ final class ConsoleClient: WebTechSocketDelegate {
         _ = await (machines, queue, sessions)
     }
 
-    func reloadMachines() async {
+    func reloadMachines(force: Bool = true) async {
         guard user?.canViewMachineList != false else { return }
+        if !force {
+            scheduleFallbackReload()
+            return
+        }
         do {
             let payload = try await transact(["type": SHMsg.getMachineList])
-            machines = (payload["machines"].array ?? []).compactMap(RemoteMachine.parse)
-            connectionDetail = "Loaded \(machines.count) machines"
+            store.replaceAll((payload["machines"].array ?? []).compactMap(RemoteMachine.parse))
+            store.noteFallbackReload()
+            connectionDetail = "Loaded \(store.live.count) machines"
+            _ = store.flushVisible(force: true)
+            persistPublishedMachines()
             notify()
+            startFlushLoop()
         } catch {
             DiagnosticsLog.shared.error("console", error.localizedDescription)
         }
@@ -199,6 +228,7 @@ final class ConsoleClient: WebTechSocketDelegate {
             self.expectingLifecycleDisconnect = false
             self.connectionDetail = "Loading machines"
             self.notify()
+            self.startFlushLoop()
             await self.refreshAll()
         }
     }
@@ -270,24 +300,20 @@ final class ConsoleClient: WebTechSocketDelegate {
         case SHPC.notifyMachineAdded, SHPC.notifyMachineOnline, SHPC.notifyMachineOffline,
              SHPC.notifyMachineDataChanged, SHPC.notifyMachineFilterableChanged:
             if let machine = RemoteMachine.parse(payload["machine"]) {
-                if let index = machines.firstIndex(where: { $0.machineID == machine.machineID }) {
-                    machines[index] = machine
-                } else {
-                    machines.append(machine)
-                }
-                notify()
+                store.ingest(machine)
+                scheduleVisibleFlush()
             } else {
-                Task { await reloadMachines() }
+                scheduleFallbackReload()
             }
         case SHPC.notifyMachineRemoved:
             if let machine = RemoteMachine.parse(payload["machine"]) {
-                machines.removeAll { $0.machineID == machine.machineID }
-                notify()
+                store.remove(id: machine.machineID)
+                scheduleVisibleFlush()
             }
         case SHPC.notifyMachineRemovedByID:
             if let machineID = payload["machine"].string {
-                machines.removeAll { $0.machineID == machineID }
-                notify()
+                store.remove(id: machineID)
+                scheduleVisibleFlush()
             }
         default:
             break
@@ -296,5 +322,58 @@ final class ConsoleClient: WebTechSocketDelegate {
 
     private func notify() {
         onChange?()
+    }
+
+    private func restoreCachedMachines() {
+        let cached = MachineListCache.load(server: settings.normalizedServerURL, directory: cacheDirectory)
+        guard !cached.isEmpty else { return }
+        store.replaceAll(cached)
+        _ = store.flushVisible(force: true)
+        connectionDetail = "Showing \(cached.count) cached machines"
+    }
+
+    private func persistPublishedMachines() {
+        MachineListCache.save(store.liveMachines, server: settings.normalizedServerURL, directory: cacheDirectory)
+    }
+
+    private func scheduleVisibleFlush() {
+        startFlushLoop()
+    }
+
+    private func startFlushLoop() {
+        guard flushTask == nil else { return }
+        flushTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.publishScheduledFlush()
+            }
+        }
+    }
+
+    private func publishScheduledFlush() {
+        if store.scrolling {
+            _ = store.flushVisible(force: false)
+            return
+        }
+        if store.flushVisible(force: true) {
+            persistPublishedMachines()
+            notify()
+        } else {
+            persistPublishedMachines()
+        }
+    }
+
+    private func scheduleFallbackReload() {
+        guard reloadTask == nil else { return }
+        let delay = store.shouldReloadFromNotification() ? 0 : MachineListStore.reloadDebounce
+        reloadTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.reloadTask = nil
+            await self.reloadMachines(force: true)
+        }
     }
 }

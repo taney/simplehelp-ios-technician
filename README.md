@@ -23,12 +23,13 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.2`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.3`**
 
 ---
 
-## Highlights in `v2.1.2`
+## Highlights in `v2.1.3`
 
+- **Stable Machine List While Scrolling** — Live SimpleHelp machine events update a silent background store. The Machines list redraws only when a visible row changes, waits until scrolling stops, and restores the last cached fleet for that server on launch.
 - **Independent Customize Top Toolbar & Customize Bottom Buttons** — The top overflow menu opens **Customize Top Toolbar**, and the bottom bar's customize button opens **Customize Bottom Buttons**. Each bar's order, visibility, and reset are saved separately, so changing one never rearranges the other.
 - **Fixed-Width, Anti-Jump Toolbar** — Latency and FPS telemetry uses fixed-width monospaced digits in its own overlay, so live updates no longer shift the toolbar, overflow menu, or top-left Menu button.
 - **LAN IP + Disk Size & Usage in Device Information** — See a machine's LAN and WAN IP addresses with one-tap copy, plus disk size and usage bars for each volume.
@@ -118,7 +119,7 @@ Every successful push build publishes a [GitHub Release](https://github.com/tane
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.2-b84-unsigned.ipa
+unzip SimpleHelpTech-v2.1.3-b<build>-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -190,6 +191,11 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.3
+- Machine list notifications update a silent live store and flush to the UI only when a visible row changes.
+- List updates pause while the Machines list is scrolling and apply when scrolling stops.
+- Device Information reads the live machine record immediately, and the last fleet snapshot is cached per server.
 
 ### v2.1.2 (build 84)
 - **Download:** [SimpleHelpTech-v2.1.2-b84-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.2-b84/SimpleHelpTech-v2.1.2-b84-unsigned.ipa) · [Release page](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.2-b84)
