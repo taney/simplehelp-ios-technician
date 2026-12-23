@@ -97,13 +97,13 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ## Download, Sign & Sideload
 
-### Latest Build: `v2.1.2` (build `84`)
+### Latest Build: `v2.1.3` (build `86`)
 
 | Build | Download | Size |
 | --- | --- | --- |
-| **v2.1.2 · build 84** (Xcode 27.1, 91/91 unit tests passed) | [**SimpleHelpTech-v2.1.2-b84-unsigned.ipa**](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.2-b84/SimpleHelpTech-v2.1.2-b84-unsigned.ipa) | 3,297,829 bytes |
+| **v2.1.3 · build 86** (Xcode 27.1, 96/96 unit tests passed) | [**SimpleHelpTech-v2.1.3-b86-unsigned.ipa**](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.3-b86/SimpleHelpTech-v2.1.3-b86-unsigned.ipa) | 3,334,641 bytes |
 
-Release page: [v2.1.2-b84](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.2-b84) · All builds: [Releases](https://github.com/taney/simplehelp-ios-technician/releases)
+Release page: [v2.1.3-b86](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.3-b86) · All builds: [Releases](https://github.com/taney/simplehelp-ios-technician/releases)
 
 Every successful push build publishes a [GitHub Release](https://github.com/taney/simplehelp-ios-technician/releases) tagged `v<version>-b<build>` with raw **`.ipa`** files attached directly (no zip wrapper):
 
@@ -112,14 +112,14 @@ Every successful push build publishes a [GitHub Release](https://github.com/tane
 
 ### Install on iPhone / iPhone Duo
 
-1. On your device, download [SimpleHelpTech-v2.1.2-b84-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.2-b84/SimpleHelpTech-v2.1.2-b84-unsigned.ipa) directly (or pick any build from [Releases](https://github.com/taney/simplehelp-ios-technician/releases)).
+1. On your device, download [SimpleHelpTech-v2.1.3-b86-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.3-b86/SimpleHelpTech-v2.1.3-b86-unsigned.ipa) directly (or pick any build from [Releases](https://github.com/taney/simplehelp-ios-technician/releases)).
 2. Sign and install using **ArcticSign**, **AltStore**, **SideStore**, **Sideloadly**, or **Apple Configurator**.
 3. Launch the app, confirm your SimpleHelp server URL, and sign in with your technician credentials.
 
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.3-b<build>-unsigned.ipa
+unzip SimpleHelpTech-v2.1.3-b86-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -192,10 +192,12 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 
 ## Changelog
 
-### v2.1.3
+### v2.1.3 (build 86)
+- **Download:** [SimpleHelpTech-v2.1.3-b86-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.3-b86/SimpleHelpTech-v2.1.3-b86-unsigned.ipa) · [Release page](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.3-b86)
 - Machine list notifications update a silent live store and flush to the UI only when a visible row changes.
 - List updates pause while the Machines list is scrolling and apply when scrolling stops.
 - Device Information reads the live machine record immediately, and the last fleet snapshot is cached per server.
+- Built with Xcode 27.1; 96/96 unit tests passed.
 
 ### v2.1.2 (build 84)
 - **Download:** [SimpleHelpTech-v2.1.2-b84-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.2-b84/SimpleHelpTech-v2.1.2-b84-unsigned.ipa) · [Release page](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.2-b84)
