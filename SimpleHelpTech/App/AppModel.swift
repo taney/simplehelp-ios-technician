@@ -52,6 +52,8 @@ final class AppModel {
 
     func bootstrap() async {
         defer { isBootstrapping = false }
+        DiagnosticExport.refreshHeader(serverHost: settings.host)
+        DiagnosticsLog.shared.log("app", "Launched \(AppVersion.label)")
         authClient.restorePersistedCookies()
         await prepareLogin()
     }
@@ -467,6 +469,7 @@ final class AppModel {
 
     private func rebuildClients() {
         authClient = AuthClient(serverURL: settings.normalizedServerURL, session: urlSession, keychain: keychain)
+        DiagnosticExport.refreshHeader(serverHost: settings.host)
         console.disconnect()
         console = ConsoleClient(settings: settings, auth: authClient, urlSession: urlSession)
         console.onChange = { [weak self] in

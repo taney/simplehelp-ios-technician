@@ -129,7 +129,7 @@ enum DisplayGeometry {
     static func diagnosticNote(for payload: JSONValue, displays: [RemoteDisplay]) -> String {
         let summary = displays.map { display in
             let bounds = display.logicalBounds
-            return "Monitor \(display.index + 1) \(bounds.x),\(bounds.y) \(bounds.width)x\(bounds.height) scale=\(String(format: "%.2f", display.scaleFactor))"
+            return "id=\(display.index) name=\(display.title) origin=\(bounds.x),\(bounds.y) bounds=\(bounds.width)x\(bounds.height) scale=\(String(format: "%.2f", display.scaleFactor)) physical=\(display.physicalWidth)x\(display.physicalHeight)"
         }.joined(separator: "; ")
         if displays.count <= 1 {
             let keys = payload.object?.keys.sorted().joined(separator: ",") ?? ""
@@ -224,6 +224,16 @@ enum DisplayGeometry {
     }
 
     static func canvasOrigin(tileX: Int, tileY: Int, tileWidth: Int, tileHeight: Int, display: RemoteDisplay) -> (x: Int, y: Int)? {
+        canvasPlacement(tileX: tileX, tileY: tileY, tileWidth: tileWidth, tileHeight: tileHeight, display: display).map { ($0.x, $0.y) }
+    }
+
+    static func canvasPlacement(
+        tileX: Int,
+        tileY: Int,
+        tileWidth: Int,
+        tileHeight: Int,
+        display: RemoteDisplay
+    ) -> (x: Int, y: Int, space: TileCoordinateSpace)? {
         let bounds = display.logicalBounds
         let width = max(tileWidth, 1)
         let height = max(tileHeight, 1)
@@ -233,13 +243,13 @@ enum DisplayGeometry {
         let localFits = tileX < bounds.width && tileY < bounds.height && tileX + width > 0 && tileY + height > 0
         let absoluteInside = tileX < bounds.maxX && tileX + width > bounds.x && tileY < bounds.maxY && tileY + height > bounds.y
         if absoluteInside && absoluteFits {
-            return (absoluteX, absoluteY)
+            return (absoluteX, absoluteY, .absolute)
         }
         if localFits {
-            return (tileX, tileY)
+            return (tileX, tileY, .local)
         }
         if absoluteFits {
-            return (absoluteX, absoluteY)
+            return (absoluteX, absoluteY, .absolute)
         }
         return nil
     }

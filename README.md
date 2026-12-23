@@ -23,12 +23,13 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.7`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.8`**
 
 ---
 
-## Highlights in `v2.1.7`
+## Highlights in `v2.1.8`
 
+- **Copy All Diagnostic Logs** — Settings and the in-session menu can copy or share a timestamped diagnostic log. The log keeps the last 3,000 events on disk, includes app, device, screen, and server details, and strips passwords, tokens, and auth headers.
 - **Stacked Monitor Switching** — Monitor 2 and All Monitors place tiles for both positive and negative vertical origins, pointer drags use that same origin, and a monitor switch resends the grab if no frame arrives.
 - **Stable Session Menu** — The session menu is a sheet with Disconnect pinned at the top, and live video frames no longer rebuild it or snap its scroll position.
 - **Pan and Zoom Stay Put** — Routine frame updates no longer reset the remote canvas zoom or scroll position.
@@ -190,7 +191,7 @@ xcodebuild -project SimpleHelpTech.xcodeproj \
   -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, Keychain persistence, nested groups, pointer/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed, vault storage, Toolbox batch execution, monitor switching, shortcut-bar persistence, pinned/recent ordering, quality presets, LAN IP & disk volume parsing, restart framing, file-transfer models, and 4-session multi-session switching.
+Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, Keychain persistence, nested groups, pointer/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed, vault storage, Toolbox batch execution, monitor switching, shortcut-bar persistence, pinned/recent ordering, quality presets, LAN IP & disk volume parsing, restart framing, file-transfer models, 4-session multi-session switching, and diagnostic log redaction, ring-buffer limits, and copy output.
 
 ### GitHub Actions CI
 Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) runs on the `xcode-27` runner to generate the project, execute unit tests, archive an unsigned Release `.ipa` (plus a signed `.ipa` when `IOS_P12_BASE64`, `IOS_P12_PASSWORD`, and `IOS_PROVISION_BASE64` secrets are configured), and publish directly to GitHub Releases on push.
@@ -198,6 +199,10 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.8
+- Settings and the remote-session menu can copy or share diagnostic logs.
+- Diagnostic logs keep connection, monitor, tile, pointer, and view-only events, and they omit credentials.
 
 ### v2.1.7
 - Monitor switching places each tile from its own coordinates, including stacked monitors with a negative Y origin.

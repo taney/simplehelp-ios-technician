@@ -1,8 +1,11 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var showDiagnostics = false
+    @State private var logCopyConfirmation = ""
+    @State private var logExportURL: URL?
     @State private var integrationToken = ""
     @State private var tokenSaved = false
     @AppStorage(ViewOnlySettings.defaultsKey) private var connectViewOnlyByDefault = false
@@ -119,14 +122,35 @@ struct SettingsView: View {
                     get: { model.settings.diagnosticsEnabled },
                     set: { model.settings.diagnosticsEnabled = $0 }
                 ))
-                Button("Open Protocol Diagnostics") { showDiagnostics = true }
+                Button(logCopyConfirmation.isEmpty ? "Copy All Diagnostic Logs" : logCopyConfirmation) {
+                    DiagnosticExport.refreshHeader(serverHost: model.settings.host)
+                    UIPasteboard.general.string = DiagnosticsLog.shared.exportText()
+                    let count = DiagnosticsLog.shared.copyLineCount()
+                    logCopyConfirmation = "Copied \(count) lines"
+                    DiagnosticsLog.shared.log("diagnostics", "Copied \(count) diagnostic lines from Settings")
+                }
+                if let logExportURL {
+                    ShareLink(item: logExportURL) {
+                        Text("Share / Export Logs")
+                    }
+                }
+                Button("View Logs") { showDiagnostics = true }
+                Button("Clear Logs", role: .destructive) {
+                    DiagnosticsLog.shared.clear()
+                    logCopyConfirmation = ""
+                    logExportURL = DiagnosticExport.writeTemporaryFile()
+                }
+                Text("Logs stay on this device across disconnects. Passwords, session tokens, and auth headers are removed before copy or export.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .navigationTitle("Settings")
-        .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
+        .fullScreenCover(isPresented: $showDiagnostics) { DiagnosticsView() }
         .onAppear {
             integrationToken = model.keychain.readIntegrationAPIToken() ?? ""
             tokenSaved = !integrationToken.isEmpty
+            logExportURL = DiagnosticExport.writeTemporaryFile()
         }
     }
 }

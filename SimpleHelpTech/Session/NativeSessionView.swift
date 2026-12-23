@@ -47,6 +47,7 @@ struct SessionHostView: View {
     @State private var toolbarExpanded = true
     @State private var showClipboard = false
     @State private var showDiagnostics = false
+    @State private var logCopyConfirmation = ""
     @State private var showKeyboard = false
     @State private var modifiers = StickyModifiers()
     @State private var machinePassword = ""
@@ -143,7 +144,7 @@ struct SessionHostView: View {
             }
             .environment(model)
         }
-        .sheet(isPresented: $showDiagnostics) {
+        .fullScreenCover(isPresented: $showDiagnostics) {
             DiagnosticsView()
         }
         .sheet(isPresented: $showMainMenu) {
@@ -335,7 +336,14 @@ struct SessionHostView: View {
                     Button("Customize Top Toolbar") { showSessionMenu = false; showToolbarCustomize = true }
                     Button("File Transfer") { showSessionMenu = false; showFileTransfer = true }
                     Button("Restart Machine", role: .destructive) { showSessionMenu = false; confirmRestart = true }
-                    Button("Diagnostics") { showSessionMenu = false; showDiagnostics = true }
+                    Button(logCopyConfirmation.isEmpty ? "Copy All Diagnostic Logs" : logCopyConfirmation) {
+                        DiagnosticExport.refreshHeader(serverHost: model.settings.host)
+                        UIPasteboard.general.string = DiagnosticsLog.shared.exportText()
+                        let count = DiagnosticsLog.shared.copyLineCount()
+                        logCopyConfirmation = "Copied \(count) lines"
+                        DiagnosticsLog.shared.log("diagnostics", "Copied \(count) diagnostic lines from the session menu")
+                    }
+                    Button("View Diagnostic Logs") { showSessionMenu = false; showDiagnostics = true }
                     Button("Main Menu") { showSessionMenu = false; showMainMenu = true }
                     Button("Return to Console") {
                         showSessionMenu = false

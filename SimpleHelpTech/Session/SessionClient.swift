@@ -119,6 +119,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             releaseLatchedSuperKey()
         }
         isViewOnly = enabled
+        DiagnosticsLog.shared.log(
+            "input",
+            enabled ? "View-only enabled" : "View-only disabled",
+            severity: .info,
+            details: "monitor=\(monitorChoice.pillTitle)"
+        )
         note(enabled ? "View-only enabled" : "View-only disabled")
     }
 
@@ -127,8 +133,25 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         Task { try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenForceResendAll]) }
     }
 
+    private var lastSuppressionLog = Date.distantPast
+    private var lastTileSummary = Date.distantPast
+    private var tilesDroppedSinceSwitch = 0
+    private var absoluteTilesSinceSwitch = 0
+    private var localTilesSinceSwitch = 0
+    private var lastTileLog = "none"
+
     private func allowsRemoteInput(_ kind: RemoteInputKind) -> Bool {
-        !ViewOnlyPolicy.blocks(kind, viewOnly: isViewOnly)
+        let blocked = ViewOnlyPolicy.blocks(kind, viewOnly: isViewOnly)
+        if blocked, Date().timeIntervalSince(lastSuppressionLog) > 1 {
+            lastSuppressionLog = Date()
+            DiagnosticsLog.shared.log(
+                "input",
+                "View-only suppressed \(kind.rawValue)",
+                severity: .warning,
+                details: "monitor=\(monitorChoice.pillTitle)"
+            )
+        }
+        return !blocked
     }
 
     func connect() {
@@ -172,6 +195,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func disconnect() {
+        DiagnosticsLog.shared.log("session", "Disconnecting session target=\(launch.targetID) userEnded=\(userEnded)")
         socket?.delegate = nil
         socket?.close()
         socket = nil
@@ -209,15 +233,31 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         guard let display = selectedDisplay else { return }
         monitorSwitchGeneration += 1
         tilesDrawnSinceSwitch = 0
+        tilesDroppedSinceSwitch = 0
+        absoluteTilesSinceSwitch = 0
+        localTilesSinceSwitch = 0
+        lastTileSummary = .distantPast
         framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height, clear: true)
         cursor = CGPoint(x: 40, y: 40)
         publishFramebuffer(force: true)
+        let mode = resolved == .all ? "All Monitors" : "Single"
+        DiagnosticsLog.shared.log(
+            "monitor",
+            "Switch requested \(resolved.pillTitle)",
+            severity: .info,
+            details: "mode=\(mode) grab=\(display.logicalBounds.x),\(display.logicalBounds.y) \(display.logicalBounds.width)x\(display.logicalBounds.height) scale=\(String(format: "%.2f", display.scaleFactor))"
+        )
         note("Monitor \(resolved.pillTitle) grab=\(display.logicalBounds.width)x\(display.logicalBounds.height) origin=\(display.logicalBounds.x),\(display.logicalBounds.y)")
         let generation = monitorSwitchGeneration
         Task {
             await sendMonitorSwitch(generation: generation)
             try? await Task.sleep(for: .milliseconds(900))
             guard generation == monitorSwitchGeneration, tilesDrawnSinceSwitch == 0 else { return }
+            DiagnosticsLog.shared.warning(
+                "monitor",
+                "Monitor switch drew no tiles; resending grab and full frame",
+                details: "mode=\(monitorChoice == .all ? "All Monitors" : "Single") target=\(monitorChoice.pillTitle)"
+            )
             note("Monitor switch drew no tiles; resending grab and full frame")
             await sendMonitorSwitch(generation: generation)
         }
@@ -870,8 +910,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             guard let display = selectedDisplay else { return }
             for tile in frame.tiles {
                 let scale = DisplayGeometry.scaleFactor(forTileX: tile.x, y: tile.y, displays: displays, fallback: display)
-                if framebuffer.draw(tile: tile, display: display, scaleFactor: scale) {
-                    DiagnosticsLog.shared.tilesDrawn += 1
+                let drawn = framebuffer.draw(tile: tile, display: display, scaleFactor: scale)
+                noteTile(x: tile.x, y: tile.y, drawn: drawn, display: display, source: "shwb")
+                if drawn {
+                    DiagnosticsLog.shared.noteTileDrawn()
                     tilesDrawnSinceSwitch += 1
                 }
             }
@@ -893,8 +935,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
         guard !png.isEmpty else { return }
         let scale = DisplayGeometry.scaleFactor(forTileX: x, y: y, displays: displays, fallback: display)
-        if framebuffer.draw(tile: ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display, scaleFactor: scale) {
-            DiagnosticsLog.shared.tilesDrawn += 1
+        let drawn = framebuffer.draw(tile: ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display, scaleFactor: scale)
+        noteTile(x: x, y: y, drawn: drawn, display: display, source: "json")
+        if drawn {
+            DiagnosticsLog.shared.noteTileDrawn()
             tilesDrawnSinceSwitch += 1
             publishFramebuffer()
         }
@@ -1041,13 +1085,70 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         let originX = selectedDisplay?.logicalBounds.x ?? 0
         let originY = selectedDisplay?.logicalBounds.y ?? 0
         let remote = MouseMapping.absolute(localX: local.x, localY: local.y, originX: originX, originY: originY)
+        if local.x != x || local.y != y {
+            DiagnosticsLog.shared.warning(
+                "mouse",
+                "Clamped pointer \(x),\(y) to \(local.x),\(local.y)",
+                details: "monitor=\(monitorChoice.pillTitle) canvas=\(width)x\(height) origin=\(originX),\(originY)"
+            )
+        }
         return (local.x, local.y, remote.x, remote.y)
     }
 
     private func logMouse(_ kind: String, payload: [String: Any], localX: Int, localY: Int) {
-        let wrapped = PlaneMultiplexer.wrapSession(subplane: 0, payload: payload)
-        let json = (try? JSONDict.string(wrapped)) ?? "\(payload)"
-        DiagnosticsLog.shared.log("mouse", "\(kind) canvas=\(localX),\(localY) json=\(json)")
+        let originX = selectedDisplay?.logicalBounds.x ?? 0
+        let originY = selectedDisplay?.logicalBounds.y ?? 0
+        let point = payload["point"] as? [String: Int]
+        let remoteX = point?["x"] ?? localX + originX
+        let remoteY = point?["y"] ?? localY + originY
+        DiagnosticsLog.shared.log(
+            "mouse",
+            "\(kind) canvas=\(localX),\(localY) remote=\(remoteX),\(remoteY)",
+            severity: .debug,
+            details: "monitor=\(monitorChoice.pillTitle) mode=\(monitorChoice == .all ? "All Monitors" : "Single") origin=\(originX),\(originY) viewOnly=\(isViewOnly)"
+        )
+    }
+
+    private func noteTile(x: Int, y: Int, drawn: Bool, display: RemoteDisplay, source: String) {
+        let placement = DisplayGeometry.canvasPlacement(tileX: x, tileY: y, tileWidth: 1, tileHeight: 1, display: display)
+        if let placement {
+            if placement.space == .absolute {
+                absoluteTilesSinceSwitch += 1
+            } else {
+                localTilesSinceSwitch += 1
+            }
+            lastTileLog = "\(source) tile=\(x),\(y) canvas=\(placement.x),\(placement.y) space=\(placement.space.rawValue)"
+        } else {
+            lastTileLog = "\(source) tile=\(x),\(y) dropped"
+        }
+        if !drawn {
+            tilesDroppedSinceSwitch += 1
+            if tilesDroppedSinceSwitch <= 5 || tilesDroppedSinceSwitch % 50 == 0 {
+                DiagnosticsLog.shared.warning(
+                    "tile",
+                    "Dropped tile \(x),\(y)",
+                    details: "source=\(source) monitor=\(monitorChoice.pillTitle) bounds=\(display.logicalBounds.x),\(display.logicalBounds.y) \(display.logicalBounds.width)x\(display.logicalBounds.height) dropped=\(tilesDroppedSinceSwitch)"
+                )
+            }
+            return
+        }
+        if tilesDrawnSinceSwitch < 3 {
+            DiagnosticsLog.shared.log(
+                "tile",
+                "First tile after switch",
+                severity: .info,
+                details: lastTileLog + " monitor=\(monitorChoice.pillTitle)"
+            )
+        }
+        if Date().timeIntervalSince(lastTileSummary) >= 2 {
+            lastTileSummary = Date()
+            DiagnosticsLog.shared.log(
+                "tile",
+                "Canvas summary",
+                severity: .debug,
+                details: "drawn=\(tilesDrawnSinceSwitch) dropped=\(tilesDroppedSinceSwitch) absolute=\(absoluteTilesSinceSwitch) local=\(localTilesSinceSwitch) last=\(lastTileLog) canvas=\(framebuffer.width)x\(framebuffer.height)"
+            )
+        }
     }
 
     private func logTerminal(_ direction: String, payload: [String: Any]) {

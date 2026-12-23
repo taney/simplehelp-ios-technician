@@ -102,9 +102,7 @@ final class WebTechSocket {
     func sendJSON(_ object: [String: Any]) async throws {
         let text = try JSONDict.string(object)
         try await send(text: text)
-        await MainActor.run {
-            DiagnosticsLog.shared.textFramesOut += 1
-        }
+        DiagnosticsLog.shared.noteTextFrame(inbound: false)
     }
 
     private func requestLogging(_ request: URLRequest) {
@@ -169,14 +167,14 @@ final class WebTechSocket {
     private func handle(_ message: WebSocketIncoming) async {
         switch message {
         case .text(let text):
-            await MainActor.run { DiagnosticsLog.shared.textFramesIn += 1 }
+            DiagnosticsLog.shared.noteTextFrame(inbound: true)
             guard let value = try? JSONValue.parse(text) else {
                 await MainActor.run { DiagnosticsLog.shared.error("ws", "Invalid JSON frame") }
                 return
             }
             await handleJSON(value)
         case .data(let data):
-            await MainActor.run { DiagnosticsLog.shared.binaryFramesIn += 1 }
+            DiagnosticsLog.shared.noteBinaryFrame()
             if authenticated {
                 delegate?.socket(self, didReceiveBinary: data)
             }
@@ -253,9 +251,7 @@ final class WebTechSocket {
     }
 
     private func log(_ message: String) {
-        Task { @MainActor in
-            DiagnosticsLog.shared.log("ws", message)
-        }
+        DiagnosticsLog.shared.log("ws", message)
     }
 
     private func describe(_ error: Error) -> String {

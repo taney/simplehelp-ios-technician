@@ -104,7 +104,7 @@ struct LoginView: View {
                     Button("Diagnostics") { showDiagnostics = true }
                 }
             }
-            .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
+            .fullScreenCover(isPresented: $showDiagnostics) { DiagnosticsView() }
             .onAppear {
                 serverURL = model.settings.serverURL
                 if let stored = model.keychain.readCredentials() {
