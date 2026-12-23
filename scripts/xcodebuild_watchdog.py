@@ -24,9 +24,11 @@ def tail(path: str, count: int = 80) -> None:
 
 def shutdown_simulators() -> None:
     try:
-        subprocess.run(["xcrun", "simctl", "shutdown", "all"], check=False)
+        subprocess.run(["xcrun", "simctl", "shutdown", "all"], check=False, timeout=30)
     except FileNotFoundError:
         print("xcrun is not available; skipped simulator shutdown", flush=True)
+    except subprocess.TimeoutExpired:
+        print("WATCHDOG: simctl shutdown exceeded 30 seconds", flush=True)
 
 
 def kill_group(pid: int, sig: signal.Signals) -> None:

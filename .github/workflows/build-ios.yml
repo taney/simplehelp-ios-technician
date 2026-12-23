@@ -100,12 +100,23 @@ jobs:
               build-for-testing
 
       - name: Boot simulator
-        timeout-minutes: 6
+        timeout-minutes: 8
         run: |
           set -euo pipefail
-          xcrun simctl boot "${SIM_ID}" || true
-          python3 scripts/xcodebuild_watchdog.py 240 boot-simulator.log \
-            xcrun simctl bootstatus "${SIM_ID}" -b
+          # bootstatus -b stays silent until the simulator is ready. The previous
+          # successful Xcode 27.1 run needed 219s, so a 240s watchdog killed a
+          # still-booting simulator and left boot-simulator.log empty.
+          boot_simulator() {
+            xcrun simctl boot "${SIM_ID}" || true
+            python3 scripts/xcodebuild_watchdog.py 300 boot-simulator.log \
+              xcrun simctl bootstatus "${SIM_ID}" -b
+          }
+          if boot_simulator; then
+            exit 0
+          fi
+          echo "Simulator boot did not finish; retrying once"
+          xcrun simctl shutdown "${SIM_ID}" || true
+          boot_simulator
 
       - name: Run unit tests
         timeout-minutes: 14
