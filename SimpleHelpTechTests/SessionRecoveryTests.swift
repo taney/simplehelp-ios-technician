@@ -31,10 +31,12 @@ final class SessionRecoveryTests: XCTestCase {
             userInfo: [NSLocalizedDescriptionKey: "Message too long"]
         ))
         let deadline = Date().addingTimeInterval(1)
-        while Date() < deadline, !session.connectionFailed {
+        while Date() < deadline, session.status != "Disconnected. Tap Reconnect." {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertTrue(session.connectionFailed)
+        XCTAssertEqual(session.status, "Disconnected. Tap Reconnect.")
+        try await Task.sleep(for: .milliseconds(80))
         XCTAssertEqual(session.status, "Disconnected. Tap Reconnect.")
         session.selectMonitor(.display(0))
         XCTAssertTrue(session.connectionFailed)

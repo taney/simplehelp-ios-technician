@@ -747,12 +747,14 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     nonisolated func socket(_ socket: WebTechSocket, didChangeState state: WebTechSocketState, detail: String) {
         Task { @MainActor in
             self.note(detail)
-            self.status = detail
             if (state == .closed || state == .failed) && !self.userEnded {
                 self.connectionFailed = true
                 self.status = "Disconnected. Tap Reconnect."
                 DiagnosticsLog.shared.warning("session", "Session socket closed unexpectedly", details: detail)
+                return
             }
+            guard !self.connectionFailed else { return }
+            self.status = detail
         }
     }
 
