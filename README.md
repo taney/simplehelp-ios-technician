@@ -27,7 +27,14 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ---
 
-## Highlights in `v2.1.0`
+## Highlights in `v2.1.2`
+
+- **Independent Customize Top Toolbar & Customize Bottom Buttons** — The top overflow menu opens **Customize Top Toolbar**, and the bottom bar's customize button opens **Customize Bottom Buttons**. Each bar's order, visibility, and reset are saved separately, so changing one never rearranges the other.
+- **Fixed-Width, Anti-Jump Toolbar** — Latency and FPS telemetry uses fixed-width monospaced digits in its own overlay, so live updates no longer shift the toolbar, overflow menu, or top-left Menu button.
+- **LAN IP + Disk Size & Usage in Device Information** — See a machine's LAN and WAN IP addresses with one-tap copy, plus disk size and usage bars for each volume.
+- **Restart Remote Machine** — Reboot a remote machine from Device Information behind a machine-named confirmation, with a one-tap Terminal fallback.
+- **Official SimpleHelp Technician App Icon** — Official Light and Dark SimpleHelp Technician icons.
+- **Native iPhone Duo Full-Bleed Layout on Xcode 27.1** — Built with Xcode 27.1 / `iphoneos27.1` so folded and unfolded iPhone Duo displays render edge-to-edge with no letterboxing.
 
 - **Native iPhone Duo & iOS 27 Full-Bleed Layout** — Edge-to-edge unfolded canvas with official Light and Dark SimpleHelp Technician app icons.
 - **Multi-Monitor Switcher** — Switch between `Monitor 1`, `Monitor 2`, …, or `All` right from the floating HUD, with per-monitor zoom and pan memory.
@@ -89,6 +96,14 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ## Download, Sign & Sideload
 
+### Latest Build: `v2.1.2` (build `84`)
+
+| Build | Download | Size |
+| --- | --- | --- |
+| **v2.1.2 · build 84** (Xcode 27.1, 91/91 unit tests passed) | [**SimpleHelpTech-v2.1.2-b84-unsigned.ipa**](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.2-b84/SimpleHelpTech-v2.1.2-b84-unsigned.ipa) | 3,297,829 bytes |
+
+Release page: [v2.1.2-b84](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.2-b84) · All builds: [Releases](https://github.com/taney/simplehelp-ios-technician/releases)
+
 Every successful push build publishes a [GitHub Release](https://github.com/taney/simplehelp-ios-technician/releases) tagged `v<version>-b<build>` with raw **`.ipa`** files attached directly (no zip wrapper):
 
 - `SimpleHelpTech-v<version>-b<build>-unsigned.ipa`
@@ -96,14 +111,14 @@ Every successful push build publishes a [GitHub Release](https://github.com/tane
 
 ### Install on iPhone / iPhone Duo
 
-1. Open [Releases](https://github.com/taney/simplehelp-ios-technician/releases) on your device and download the `.ipa` directly.
+1. On your device, download [SimpleHelpTech-v2.1.2-b84-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.2-b84/SimpleHelpTech-v2.1.2-b84-unsigned.ipa) directly (or pick any build from [Releases](https://github.com/taney/simplehelp-ios-technician/releases)).
 2. Sign and install using **ArcticSign**, **AltStore**, **SideStore**, **Sideloadly**, or **Apple Configurator**.
 3. Launch the app, confirm your SimpleHelp server URL, and sign in with your technician credentials.
 
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.2-b<build>-unsigned.ipa
+unzip SimpleHelpTech-v2.1.2-b84-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -176,11 +191,14 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 
 ## Changelog
 
-### v2.1.2
-- The top overflow menu customizes the top toolbar, and the bottom bar customize button customizes the bottom buttons.
+### v2.1.2 (build 84)
+- **Download:** [SimpleHelpTech-v2.1.2-b84-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.2-b84/SimpleHelpTech-v2.1.2-b84-unsigned.ipa) · [Release page](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.2-b84)
+- The top overflow menu now opens **Customize Top Toolbar**, and the bottom bar customize button opens **Customize Bottom Buttons**.
 - Top toolbar and bottom button order, visibility, and reset are saved separately. Existing shortcut-bar layouts stay in place.
+- Built with Xcode 27.1; 91/91 unit tests passed.
 
-### v2.1.1
+### v2.1.1 (build 83)
+- **Download:** [SimpleHelpTech-v2.1.1-b83-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.1-b83/SimpleHelpTech-v2.1.1-b83-unsigned.ipa) · [Release page](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.1-b83)
 - Session telemetry uses fixed-width monospaced digits and sits in its own overlay, so latency and FPS updates no longer shift the toolbar, overflow menu, or top-left Menu button.
 - The Menu button style depends only on screen width and size class.
 - GitHub Release publishing runs on `ubuntu-latest` so it does not wait for a second macOS runner.
