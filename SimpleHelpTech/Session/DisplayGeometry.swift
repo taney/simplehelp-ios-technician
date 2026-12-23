@@ -98,7 +98,7 @@ final class MonitorViewportMemory {
     }
 }
 
-enum TileCoordinateSpace: Equatable {
+enum TileCoordinateSpace: String, Equatable {
     case absolute
     case local
 }
