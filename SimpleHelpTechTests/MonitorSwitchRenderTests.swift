@@ -104,22 +104,10 @@ final class MonitorSwitchRenderTests: XCTestCase {
     }
 
     private func pixel(_ framebuffer: Framebuffer, x: Int, y: Int) -> (red: UInt8, green: UInt8, blue: UInt8) {
-        guard let image = framebuffer.image else { return (0, 0, 0) }
-        let width = image.width
-        let height = image.height
-        var data = [UInt8](repeating: 0, count: width * height * 4)
-        let context = CGContext(
-            data: &data,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )
-        context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let flippedY = height - 1 - y
-        let offset = (flippedY * width + x) * 4
-        return (data[offset], data[offset + 1], data[offset + 2])
+        guard let image = framebuffer.image,
+              let data = image.dataProvider?.data,
+              let ptr = CFDataGetBytePtr(data) else { return (0, 0, 0) }
+        let offset = y * image.bytesPerRow + x * 4
+        return (ptr[offset], ptr[offset + 1], ptr[offset + 2])
     }
 }
