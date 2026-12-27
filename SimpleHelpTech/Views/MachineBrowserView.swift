@@ -21,6 +21,9 @@ struct MachineBrowserView: View {
                         Text(model.console.connectionDetail)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        Text(AppVersion.label)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
                     if model.console.lastError != nil || (!model.console.isReady && !model.console.isReconnecting && !model.console.isPaused) {

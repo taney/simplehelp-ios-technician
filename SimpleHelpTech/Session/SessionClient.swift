@@ -24,6 +24,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
     private var setupComplete = false
     private var receivedMachineDetails = false
+    private var connectGeneration = 0
+    private var connectToTimeoutTask: Task<Void, Never>?
+    private var setupTimeoutTask: Task<Void, Never>?
+    private var waitingForRemoteAccept = false
+    private let connectToTimeout: TimeInterval
+    private let setupTimeout: TimeInterval
 
     @Published var status = "Connecting"
     @Published var machineTitle = ""
@@ -67,6 +73,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     @Published var clipboardText = ""
     @Published var isTerminated = false
     @Published var connectionFailed = false
+    @Published var isSessionReady = false
     @Published var progressLog: [String] = []
     @Published var user: TechUser?
 
@@ -99,7 +106,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         auth: AuthClient,
         urlSession: URLSession,
         keychain: KeychainStore = KeychainStore(),
-        transportFactory: @escaping (URLRequest) -> WebSocketTransporting = { URLSessionWebSocketTransport(request: $0) }
+        transportFactory: @escaping (URLRequest) -> WebSocketTransporting = { URLSessionWebSocketTransport(request: $0) },
+        connectToTimeout: TimeInterval = SessionConnectPolicy.connectToTimeout,
+        setupTimeout: TimeInterval = SessionConnectPolicy.setupTimeout
     ) {
         self.launch = launch
         self.settings = settings
@@ -107,6 +116,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         self.urlSession = urlSession
         self.keychain = keychain
         self.transportFactory = transportFactory
+        self.connectToTimeout = connectToTimeout
+        self.setupTimeout = setupTimeout
         self.machineTitle = launch.title
         self.osName = launch.osHint
         self.rememberedMachinePassword = keychain.readMachinePassword(machineID: launch.targetID) ?? ""
@@ -172,11 +183,14 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     func connect() {
         disconnect()
+        connectGeneration += 1
         userEnded = false
         isTerminated = false
         connectionFailed = false
+        isSessionReady = false
         setupComplete = false
         receivedMachineDetails = false
+        waitingForRemoteAccept = false
         terminalStarted = false
         terminalBytesReceived = 0
         terminalShell = 0
@@ -208,10 +222,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         let token = auth.currentSessionTokenWithSource()
         note("Session token source=\(token.source) length=\(token.token?.count ?? 0)")
         socket.connect(sessionToken: token.token, tokenSource: token.source)
+        startSetupWatchdog(generation: connectGeneration)
     }
 
     func disconnect() {
         DiagnosticsLog.shared.log("session", "Disconnecting session target=\(launch.targetID) userEnded=\(userEnded)")
+        cancelConnectTimeouts()
         socket?.delegate = nil
         socket?.close()
         socket = nil
@@ -222,6 +238,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     func submitMachinePassword(_ password: String, remember: Bool) {
         needsMachinePassword = false
+        startSetupWatchdog(generation: connectGeneration)
         if remember, settings.rememberMachinePassword, !password.isEmpty {
             keychain.saveMachinePassword(password, machineID: launch.targetID)
             rememberedMachinePassword = password
@@ -730,6 +747,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     nonisolated func socketDidBecomeReady(_ socket: WebTechSocket, user: JSONValue) {
         Task { @MainActor in
             self.user = TechUser.parse(user)
+            guard !self.connectionFailed, !self.userEnded else { return }
             self.note("Session metadata ready; sending connectTo for \(self.launch.targetID)")
             self.status = "Connecting to \(self.launch.title)…"
             await self.connectToTarget()
@@ -770,32 +788,54 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             request = ["type": SHMsg.connectTo, "connectToID": launch.targetID]
         }
         note("Sending \(request["type"] as? Int ?? 0) for \(launch.targetID)")
+        let generation = connectGeneration
         do {
-            let response = try await transact(request)
+            let response = try await transact(request, timeout: connectToTimeout)
+            guard generation == connectGeneration, !connectionFailed else { return }
             note("connectTo response type=\(response["type"].int ?? 0)")
             if response["type"].int == SHPC.license {
-                connectionFailed = true
-                status = response["note"].string ?? "License limit reached"
+                failConnection(response["note"].string ?? "License limit reached")
             } else {
                 status = "Waiting for remote desktop…"
             }
         } catch {
-            connectionFailed = true
-            status = error.localizedDescription
-            note("connectTo failed: \(error.localizedDescription)")
+            guard generation == connectGeneration, !userEnded, !connectionFailed else { return }
+            let timedOut = (error as? AuthError)?.isTimeout == true
+                || error.localizedDescription.localizedCaseInsensitiveContains("timed out")
+            failConnection(
+                timedOut ? SessionConnectPolicy.timedOutStatus : error.localizedDescription,
+                diagnostic: timedOut
+                    ? "connectTo timed out after \(Int(connectToTimeout))s target=\(launch.targetID)"
+                    : "connectTo failed: \(error.localizedDescription)"
+            )
         }
     }
 
-    private func transact(_ request: [String: Any]) async throws -> JSONValue {
+    private func transact(_ request: [String: Any], timeout: TimeInterval) async throws -> JSONValue {
         guard let socket else { throw AuthError.transport("Session socket is not connected.") }
         let current = conv
         conv += 1
         return try await withCheckedThrowingContinuation { continuation in
             pending[current] = continuation
+            connectToTimeoutTask?.cancel()
+            connectToTimeoutTask = Task { [weak self] in
+                let nanoseconds = UInt64(max(timeout, 0.05) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: nanoseconds)
+                guard let self, !Task.isCancelled else { return }
+                if let pendingContinuation = self.pending.removeValue(forKey: current) {
+                    DiagnosticsLog.shared.warning(
+                        "session",
+                        "Timed out waiting for transaction response",
+                        details: "conv=\(current) timeout=\(timeout)s target=\(self.launch.targetID)"
+                    )
+                    pendingContinuation.resume(throwing: AuthError.transport("Connection timed out."))
+                }
+            }
             Task {
                 do {
                     try await socket.sendJSON(PlaneMultiplexer.wrapTransaction(conv: current, request: request))
                 } catch {
+                    self.connectToTimeoutTask?.cancel()
                     if let pendingContinuation = self.pending.removeValue(forKey: current) {
                         pendingContinuation.resume(throwing: error)
                     }
@@ -805,9 +845,25 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func handleJSON(_ value: JSONValue) {
-        guard let envelope = PlaneMultiplexer.parseEnvelope(value) else { return }
-        if envelope.plane == SHPlane.techServer, let transaction = PlaneMultiplexer.parsePlane0Response(envelope.payload) {
-            pending.removeValue(forKey: transaction.conv)?.resume(returning: transaction.payload)
+        guard let envelope = PlaneMultiplexer.parseEnvelope(value) else {
+            logUnhandled(value, reason: "missing plane")
+            return
+        }
+        if envelope.plane == SHPlane.techServer {
+            if let transaction = PlaneMultiplexer.parsePlane0Response(envelope.payload) {
+                connectToTimeoutTask?.cancel()
+                if let continuation = pending.removeValue(forKey: transaction.conv) {
+                    continuation.resume(returning: transaction.payload)
+                } else {
+                    DiagnosticsLog.shared.warning(
+                        "session",
+                        "Plane 0 response had no matching transaction",
+                        details: SessionConnectPolicy.unhandledSummary(value)
+                    )
+                }
+                return
+            }
+            logUnhandled(value, reason: "unparsed plane 0")
             return
         }
         if envelope.plane == SHPlane.techNotify {
@@ -816,18 +872,80 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
         if envelope.plane == SHPlane.userConnect {
             handlePlane2(envelope.payload)
+            return
         }
+        logUnhandled(value, reason: "unknown plane")
     }
 
     private func handleNotify(_ payload: JSONValue) {
         switch payload["type"].int ?? 0 {
         case SHPC.notifyRemoteUserAccept:
+            waitingForRemoteAccept = true
             status = "Waiting for the remote user to accept"
+            note("Remote user accept required")
+            startSetupWatchdog(generation: connectGeneration, timeout: SessionConnectPolicy.remoteAcceptTimeout)
         case SHPC.notifySGUpdating:
             status = "Remote machine is updating"
+            note("Remote machine is updating")
+            startSetupWatchdog(generation: connectGeneration)
         default:
-            break
+            DiagnosticsLog.shared.log(
+                "session",
+                "Unhandled session notification",
+                severity: .warning,
+                details: "type=\(payload["type"].int ?? 0)"
+            )
         }
+    }
+
+    private func startSetupWatchdog(generation: Int, timeout: TimeInterval? = nil) {
+        setupTimeoutTask?.cancel()
+        let limit = timeout ?? setupTimeout
+        setupTimeoutTask = Task { [weak self] in
+            let nanoseconds = UInt64(max(limit, 0.05) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            guard let self, !Task.isCancelled else { return }
+            guard generation == self.connectGeneration else { return }
+            guard !self.setupComplete, !self.connectionFailed, !self.userEnded else { return }
+            if self.needsMachinePassword { return }
+            self.failConnection(
+                SessionConnectPolicy.setupTimedOutStatus,
+                diagnostic: "Session setup timed out after \(Int(limit))s target=\(self.launch.targetID) ready=\(self.isSessionReady) details=\(self.receivedMachineDetails)"
+            )
+        }
+    }
+
+    private func cancelConnectTimeouts() {
+        connectToTimeoutTask?.cancel()
+        connectToTimeoutTask = nil
+        setupTimeoutTask?.cancel()
+        setupTimeoutTask = nil
+    }
+
+    private func abandonPendingConnectTransactions() {
+        let outstanding = pending
+        pending.removeAll()
+        outstanding.values.forEach { $0.resume(returning: .object(["type": .number(1)])) }
+    }
+
+    private func failConnection(_ message: String, diagnostic: String? = nil) {
+        guard !userEnded else { return }
+        connectionFailed = true
+        isSessionReady = false
+        status = message
+        note(diagnostic ?? message)
+        DiagnosticsLog.shared.warning("session", diagnostic ?? message, details: "target=\(launch.targetID)")
+        disconnect()
+        connectionFailed = true
+        status = message
+    }
+
+    private func logUnhandled(_ value: JSONValue, reason: String) {
+        DiagnosticsLog.shared.warning(
+            "session",
+            "Unhandled incoming session message (\(reason))",
+            details: SessionConnectPolicy.unhandledSummary(value)
+        )
     }
 
     private func handlePlane2(_ payload: JSONValue) {
@@ -837,7 +955,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             status = "Negotiating remote session…"
             return
         }
-        guard let nested = PlaneMultiplexer.parseNestedSession(payload) else { return }
+        guard let nested = PlaneMultiplexer.parseNestedSession(payload) else {
+            logUnhandled(payload, reason: "unparsed session payload")
+            return
+        }
         switch nested.plane {
         case 0: handleSetupOrInput(nested.payload)
         case 1: handleScreen(nested.payload)
@@ -845,7 +966,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         case 4: handleAsync(nested.payload)
         case 5: handleTerminal(nested.payload)
         case FileTransferProtocol.subplane: handleFileTransfer(nested.payload)
-        default: break
+        default:
+            DiagnosticsLog.shared.warning(
+                "session",
+                "Unhandled session subplane",
+                details: "plane=\(nested.plane) type=\(nested.payload["type"].int ?? 0)"
+            )
         }
     }
 
@@ -877,11 +1003,16 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             rememberedMachinePassword = keychain.readMachinePassword(machineID: launch.targetID) ?? ""
             status = "Machine password required"
             note(status)
+            setupTimeoutTask?.cancel()
         case SHMsg.socketPasswordOK:
             note("SOCKET_PASSWORDOK")
             Task { await finishSetup() }
         default:
-            break
+            DiagnosticsLog.shared.warning(
+                "session",
+                "Unhandled setup message",
+                details: "type=\(type)"
+            )
         }
     }
 
@@ -889,6 +1020,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         guard let user else { return }
         try? await sendSession(subplane: 0, payload: user.basicTechUser)
         setupComplete = true
+        isSessionReady = true
+        waitingForRemoteAccept = false
+        abandonPendingConnectTransactions()
+        cancelConnectTimeouts()
         status = "Connected"
         note("Session setup complete after SOCKET_PASSWORDOK; requesting screen")
         try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenContinuous, "continuousSend": true])
@@ -981,7 +1116,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func handleAsync(_ payload: JSONValue) {
-        note("ASYNC inbound type=\(payload["type"].int ?? 0) conv=\(payload["conv"].string ?? "") commandType=\(payload["command"]["type"].int ?? 0)")
+        DiagnosticsLog.shared.log(
+            "session",
+            "ASYNC inbound type=\(payload["type"].int ?? 0) conv=\(payload["conv"].string ?? "") commandType=\(payload["command"]["type"].int ?? 0)"
+        )
         if payload["type"].int == SHMsg.commandSessionInfo || payload["machineTitle"].string != nil {
             machineTitle = payload["machineTitle"].string ?? machineTitle
             hostname = payload["hostname"].string ?? hostname

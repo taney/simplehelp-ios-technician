@@ -29,6 +29,9 @@ struct NativeSessionView: View {
             Text("Opening session WebSocket")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Text(AppVersion.label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
@@ -116,6 +119,9 @@ struct SessionHostView: View {
                         Text(session.status)
                             .font(.caption)
                             .multilineTextAlignment(.center)
+                        Text(AppVersion.label)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         Button("Reconnect") { session.connect() }
                             .buttonStyle(.borderedProminent)
                     }
@@ -192,9 +198,28 @@ struct SessionHostView: View {
         } message: {
             Text(RemoteRestart.confirmationMessage(machineName: session.machineTitle.isEmpty ? session.launch.title : session.machineTitle))
         }
-        .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
-            if toolbarExpanded, Date().timeIntervalSince(lastInteraction) > 3.5 {
-                withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = false }
+        .task(id: session.launch.targetID) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                let menuOpen = sessionChromeMenuOpen
+                if SessionToolbarPolicy.shouldKeepExpanded(
+                    sessionReady: session.isSessionReady,
+                    connectionFailed: session.connectionFailed,
+                    menuOpen: menuOpen
+                ) {
+                    if !toolbarExpanded {
+                        toolbarExpanded = true
+                    }
+                    continue
+                }
+                if toolbarExpanded, SessionToolbarPolicy.shouldAutoHide(
+                    sessionReady: session.isSessionReady,
+                    connectionFailed: session.connectionFailed,
+                    menuOpen: menuOpen,
+                    idleFor: Date().timeIntervalSince(lastInteraction)
+                ) {
+                    withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = false }
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
@@ -363,6 +388,8 @@ struct SessionHostView: View {
                     }
                     Button("View Diagnostic Logs") { showSessionMenu = false; showDiagnostics = true }
                     Button("Main Menu") { showSessionMenu = false; showMainMenu = true }
+                    Text(AppVersion.label)
+                        .foregroundStyle(.secondary)
                     Button("Return to Console") {
                         showSessionMenu = false
                         model.closeSessionUI()
@@ -632,6 +659,9 @@ struct SessionHostView: View {
                 .font(.caption)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
+            Text(AppVersion.label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             if let last = session.progressLog.last {
                 Text(last)
                     .font(.caption2.monospaced())
@@ -728,9 +758,17 @@ struct SessionHostView: View {
             .accessibilityLabel("Resize desktop and terminal")
     }
 
+    private var sessionChromeMenuOpen: Bool {
+        showMainMenu || showSessionMenu || showClipboard || showDiagnostics
+            || showShortcutCustomize || showToolbarCustomize || showFileTransfer
+            || confirmRestart || confirmUnlockViewOnly || session.needsMachinePassword
+    }
+
     private func bumpHUD() {
         lastInteraction = Date()
-        withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = true }
+        if !toolbarExpanded {
+            withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = true }
+        }
     }
 
     private static func keyboardOverlap(from notification: Notification) -> CGFloat {
@@ -779,11 +817,14 @@ private struct SessionConnectingOverlay: View {
                 if !session.connectionFailed {
                     ProgressView()
                 }
-                Text(session.connectionFailed ? "Disconnected" : "Connecting to \(session.launch.title)…")
+                Text(session.connectionFailed ? "Could not connect" : "Connecting to \(session.launch.title)…")
                     .font(.headline)
                 Text(session.status)
                     .font(.caption)
                     .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                Text(AppVersion.label)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                 if session.connectionFailed {
                     Button("Reconnect") { session.connect() }

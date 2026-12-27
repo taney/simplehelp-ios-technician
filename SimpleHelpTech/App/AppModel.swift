@@ -187,6 +187,13 @@ final class AppModel {
     func sessionClient(for launch: SessionLaunch) -> SessionClient {
         if let existing = liveSessions[launch.targetID] {
             existing.applyLaunchViewOnly(launch.viewOnly)
+            if existing.connectionFailed {
+                DiagnosticsLog.shared.log(
+                    "session",
+                    "Restarting failed session target=\(launch.targetID)"
+                )
+                existing.connect()
+            }
             return existing
         }
         let session = SessionClient(

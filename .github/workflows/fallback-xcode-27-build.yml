@@ -201,14 +201,21 @@ jobs:
           import os
           path = Path("project.yml")
           text = path.read_text()
-          if 'MARKETING_VERSION: "2.1.9"' not in text:
-              raise SystemExit("MARKETING_VERSION is not 2.1.9")
-          old = 'CURRENT_PROJECT_VERSION: "2"'
-          new = f'CURRENT_PROJECT_VERSION: "{os.environ["GITHUB_RUN_NUMBER"]}"'
-          if old not in text:
+          if 'MARKETING_VERSION: "2.1.10"' not in text:
+              raise SystemExit("MARKETING_VERSION is not 2.1.10")
+          import re
+          run_number = int(os.environ["GITHUB_RUN_NUMBER"])
+          build = str(max(run_number, 103))
+          updated, count = re.subn(
+              r'CURRENT_PROJECT_VERSION: "[^"]+"',
+              f'CURRENT_PROJECT_VERSION: "{build}"',
+              text,
+              count=1,
+          )
+          if count != 1:
               raise SystemExit("CURRENT_PROJECT_VERSION stamp target not found")
-          path.write_text(text.replace(old, new, 1))
-          print(new)
+          path.write_text(updated)
+          print(f'CURRENT_PROJECT_VERSION: "{build}"')
           PY
 
       - name: Generate Xcode project
@@ -262,8 +269,8 @@ jobs:
           fi
           VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "${APP_PATH}/Info.plist")"
           BUILD="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "${APP_PATH}/Info.plist")"
-          if [ "${VERSION}" != "2.1.9" ]; then
-            echo "Expected marketing version 2.1.9, got ${VERSION}"
+          if [ "${VERSION}" != "2.1.10" ]; then
+            echo "Expected marketing version 2.1.10, got ${VERSION}"
             exit 1
           fi
           IPA_NAME="SimpleHelpTech-v${VERSION}-b${BUILD}-unsigned.ipa"
@@ -276,7 +283,11 @@ jobs:
           echo "unsigned_ipa=${IPA_NAME}" >> "${GITHUB_OUTPUT}"
           ls -lh "${IPA_NAME}"
 
+      - name: Skip GitHub Release for fallback test builds
+        run: echo "Unsigned IPA is uploaded as a workflow artifact; GitHub Releases stay unpublished for this test build."
+
       - name: Publish test pre-release
+        if: false
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.package.outputs.version }}

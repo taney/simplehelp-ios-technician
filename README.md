@@ -23,9 +23,17 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.9`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.10`**
 
 ---
+
+## Highlights in `v2.1.10`
+
+- **Stalled Remote Connections Time Out** — If `connectTo` or session setup does not finish, the app stops waiting, closes the stalled socket, and shows a clear error with **Reconnect**.
+- **Reconnect Starts One Clean Attempt** — Reconnect opens a fresh session socket and sends a single new connect request instead of leaving the previous handshake hanging.
+- **Stable Session Toolbar** — Top toolbar buttons stay visible while connecting or after a failed connection, stay put while a menu is open, and no longer rebuild on every inbound session packet.
+- **Connection Diagnostics** — Timeouts and unexpected or unhandled incoming messages are written to the diagnostic log without passwords, tokens, or other secrets.
+- **Visible Version and Build** — The marketing version and build number appear on login, Machines, Settings, and the connecting / reconnect screens.
 
 ## Highlights in `v2.1.9`
 
@@ -108,29 +116,35 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ## Download, Sign & Sideload
 
-### Latest Build: `v2.1.9` (build `102`)
+### Current Test Build: `v2.1.10` (build `103` or higher)
 
-| Build | Download | Size |
-| --- | --- | --- |
-| **v2.1.9 · build 102** (Xcode 27.1, 119/119 unit tests passed) | [**SimpleHelpTech-v2.1.9-b102-unsigned.ipa**](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.9-b102/SimpleHelpTech-v2.1.9-b102-unsigned.ipa) | 3,462,787 bytes |
+This test version is produced by the [Build iOS IPA](.github/workflows/build-ios.yml) GitHub Actions workflow as an unsigned `.ipa` artifact. A GitHub Release is not published for the test build.
 
-Release page: [v2.1.9-b102](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.9-b102) · All builds: [Releases](https://github.com/taney/simplehelp-ios-technician/releases)
+Previous public build: [`v2.1.9` build `102`](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.9-b102) · All published builds: [Releases](https://github.com/taney/simplehelp-ios-technician/releases)
 
-Every successful push build publishes a [GitHub Release](https://github.com/taney/simplehelp-ios-technician/releases) tagged `v<version>-b<build>` with raw **`.ipa`** files attached directly (no zip wrapper):
+Successful `main` and version-tag builds publish a [GitHub Release](https://github.com/taney/simplehelp-ios-technician/releases) tagged `v<version>-b<build>` with raw **`.ipa`** files attached directly (no zip wrapper):
 
 - `SimpleHelpTech-v<version>-b<build>-unsigned.ipa`
 - `SimpleHelpTech-v<version>-b<build>-signed.ipa` *(attached automatically when repository signing secrets are configured)*
 
 ### Install on iPhone / iPhone Duo
 
-1. On your device, download [SimpleHelpTech-v2.1.9-b102-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.9-b102/SimpleHelpTech-v2.1.9-b102-unsigned.ipa) directly (or pick any build from [Releases](https://github.com/taney/simplehelp-ios-technician/releases)).
+1. Download the unsigned `SimpleHelpTech-v2.1.10-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
 2. Sign and install using **ArcticSign**, **AltStore**, **SideStore**, **Sideloadly**, or **Apple Configurator**.
-3. Launch the app, confirm your SimpleHelp server URL, and sign in with your technician credentials.
+3. Launch the app and confirm the version label reads **v2.1.10** with the matching build number.
+4. Confirm your SimpleHelp server URL and sign in with your technician credentials.
+5. If a remote session stays on **Connecting** and the machine never answers, wait for the timeout, then tap **Reconnect** for one fresh attempt.
+
+### If a connection stalls
+
+1. Leave the session open. After about 20 seconds without a `connectTo` reply, or 30 seconds without remote-desktop setup, the app stops waiting and closes the stalled socket.
+2. Read the timeout message, then tap **Reconnect**.
+3. Copy diagnostic logs from Settings or the session menu if you need to inspect the timeout. Logs omit credentials.
 
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.9-b102-unsigned.ipa
+unzip SimpleHelpTech-v2.1.10-b103-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -194,14 +208,21 @@ xcodebuild -project SimpleHelpTech.xcodeproj \
   -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, Keychain persistence, nested groups, pointer/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed, vault storage, Toolbox batch execution, monitor switching, shortcut-bar persistence, pinned/recent ordering, quality presets, LAN IP & disk volume parsing, restart framing, file-transfer models, 4-session multi-session switching, and diagnostic log redaction, ring-buffer limits, and copy output.
+Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, Keychain persistence, nested groups, pointer/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed, vault storage, Toolbox batch execution, monitor switching, shortcut-bar persistence, pinned/recent ordering, quality presets, LAN IP & disk volume parsing, restart framing, file-transfer models, 4-session multi-session switching, diagnostic log redaction, ring-buffer limits, copy output, stalled-connection timeouts, and a single clean reconnect attempt.
 
 ### GitHub Actions CI
-Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) runs on the `xcode-27` runner to generate the project, execute unit tests, archive an unsigned Release `.ipa` (plus a signed `.ipa` when `IOS_P12_BASE64`, `IOS_P12_PASSWORD`, and `IOS_PROVISION_BASE64` secrets are configured), and publish directly to GitHub Releases on push.
+Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) runs on the `xcode-27` runner to generate the project, execute unit tests, and archive an unsigned Release `.ipa` (plus a signed `.ipa` when `IOS_P12_BASE64`, `IOS_P12_PASSWORD`, and `IOS_PROVISION_BASE64` secrets are configured). GitHub Releases are published from `main` and version tags. Feature-branch test builds keep the unsigned IPA as a workflow artifact.
 
 ---
 
 ## Changelog
+
+### v2.1.10 (build 103+)
+- A remote connection that never receives a `connectTo` reply, or never finishes session setup, now times out instead of remaining on **Connecting** with a black screen.
+- Timeout cleanup closes the stalled session socket and shows **Reconnect**, which starts one clean connection attempt.
+- The top session toolbar stays visible while connecting, after a failed connection, and while a menu is open.
+- Diagnostic logs record connection timeouts and unhandled incoming messages without credentials.
+- The app shows **v2.1.10** and the build number on login, Machines, Settings, and the connecting screen.
 
 ### v2.1.9 (build 102)
 - **Download:** [SimpleHelpTech-v2.1.9-b102-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.9-b102/SimpleHelpTech-v2.1.9-b102-unsigned.ipa) · [Release page](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.9-b102) (Pre-release; `v2.1.3-b86` remains Latest)
