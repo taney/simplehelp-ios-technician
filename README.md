@@ -23,9 +23,16 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.10`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.11`**
 
 ---
+
+## Highlights in `v2.1.11`
+
+- **Session Notification Batches Are Unpacked** — The session socket now expands `NOTIFY_BATCH` (`10026010`) the same way the console does, so a batched `connectTo` reply or remote-user approval is handled instead of being ignored.
+- **Remote-User Approval Keeps Waiting** — If the remote user must accept the session, the app stays on that prompt instead of timing out after 20 seconds.
+- **One Connection Error** — A failed or timed-out connection shows a single error card with one **Reconnect** button.
+- **Clearer Setup Diagnostics** — During connection setup the log records plane, type, conversation id, keys, and nested batch types without credentials, tokens, client names, or message contents. Repeated mouse-move skip lines are throttled.
 
 ## Highlights in `v2.1.10`
 
@@ -116,7 +123,7 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ## Download, Sign & Sideload
 
-### Current Test Build: `v2.1.10` (build `103` or higher)
+### Current Test Build: `v2.1.11` (build `109` or higher)
 
 This test version is produced by the [Build iOS IPA](.github/workflows/build-ios.yml) GitHub Actions workflow as an unsigned `.ipa` artifact. A GitHub Release is not published for the test build.
 
@@ -129,9 +136,9 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 
 ### Install on iPhone / iPhone Duo
 
-1. Download the unsigned `SimpleHelpTech-v2.1.10-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
+1. Download the unsigned `SimpleHelpTech-v2.1.11-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
 2. Sign and install using **ArcticSign**, **AltStore**, **SideStore**, **Sideloadly**, or **Apple Configurator**.
-3. Launch the app and confirm the version label reads **v2.1.10** with the matching build number.
+3. Launch the app and confirm the version label reads **v2.1.11** with the matching build number.
 4. Confirm your SimpleHelp server URL and sign in with your technician credentials.
 5. If a remote session stays on **Connecting** and the machine never answers, wait for the timeout, then tap **Reconnect** for one fresh attempt.
 
@@ -144,7 +151,7 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.10-b103-unsigned.ipa
+unzip SimpleHelpTech-v2.1.11-b109-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -208,7 +215,7 @@ xcodebuild -project SimpleHelpTech.xcodeproj \
   -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, Keychain persistence, nested groups, pointer/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed, vault storage, Toolbox batch execution, monitor switching, shortcut-bar persistence, pinned/recent ordering, quality presets, LAN IP & disk volume parsing, restart framing, file-transfer models, 4-session multi-session switching, diagnostic log redaction, ring-buffer limits, copy output, stalled-connection timeouts, and a single clean reconnect attempt.
+Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, Keychain persistence, nested groups, pointer/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed, vault storage, Toolbox batch execution, monitor switching, shortcut-bar persistence, pinned/recent ordering, quality presets, LAN IP & disk volume parsing, restart framing, file-transfer models, 4-session multi-session switching, diagnostic log redaction, ring-buffer limits, copy output, stalled-connection timeouts, a single clean reconnect attempt, and unpacking batched session notifications.
 
 ### GitHub Actions CI
 Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) runs on the `xcode-27` runner to generate the project, execute unit tests, and archive an unsigned Release `.ipa` (plus a signed `.ipa` when `IOS_P12_BASE64`, `IOS_P12_PASSWORD`, and `IOS_PROVISION_BASE64` secrets are configured). GitHub Releases are published from `main` and version tags. Feature-branch test builds keep the unsigned IPA as a workflow artifact.
@@ -216,6 +223,12 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.11 (build 109+)
+- Session sockets unpack `NOTIFY_BATCH` messages, including batched `connectTo` replies and remote-user approval notices.
+- A remote-user approval prompt no longer fails at the normal 20-second `connectTo` timeout.
+- A failed or timed-out connection shows one error card and one **Reconnect** button.
+- Setup logs record message structure and nested batch types without credentials or message contents.
 
 ### v2.1.10 (build 103+)
 - A remote connection that never receives a `connectTo` reply, or never finishes session setup, now times out instead of remaining on **Connecting** with a black screen.

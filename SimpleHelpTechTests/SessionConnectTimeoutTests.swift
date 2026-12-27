@@ -11,6 +11,21 @@ final class SessionConnectTimeoutTests: XCTestCase {
         XCTAssertFalse(summary.contains("password"))
     }
 
+    func testBatchSummaryListsNestedTypesWithoutContents() throws {
+        let json = try JSONValue.parse("""
+        {"plane":1,"payload":{"type":10026010,"messages":[
+          {"type":10025000,"machineName":"Secret Host"},
+          {"plane":0,"payload":{"conv":0,"payload":{"type":1,"note":"hidden"}}}
+        ]}}
+        """)
+        let summary = SessionConnectPolicy.setupSummary(json)
+        XCTAssertTrue(summary.contains("type=10026010"))
+        XCTAssertTrue(summary.contains("10025000"))
+        XCTAssertFalse(summary.contains("Secret Host"))
+        XCTAssertFalse(summary.contains("hidden"))
+        XCTAssertEqual(SessionConnectPolicy.batchMessages(from: json["payload"]).count, 2)
+    }
+
     func testToolbarStaysExpandedWhileConnectingOrFailed() {
         XCTAssertTrue(SessionToolbarPolicy.shouldKeepExpanded(sessionReady: false, connectionFailed: false, menuOpen: false))
         XCTAssertTrue(SessionToolbarPolicy.shouldKeepExpanded(sessionReady: true, connectionFailed: true, menuOpen: false))
@@ -94,6 +109,51 @@ final class SessionConnectTimeoutTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertFalse(session.connectionFailed)
         XCTAssertEqual(session.status, "Connected")
+        session.disconnect()
+    }
+
+    @MainActor
+    func testBatchedConnectToResponseCompletesHandshake() async throws {
+        var mocks: [MockWebSocketTransport] = []
+        let session = makeSession(connectToTimeout: 2, setupTimeout: 3) { mock in
+            mocks.append(mock)
+        }
+        session.connect()
+        try await finishHandshake(mocks[0])
+        try await waitUntil(timeout: 2) {
+            mocks[0].sent.contains { text in
+                (try? JSONValue.parse(text))?["payload"]["payload"]["type"].int == SHMsg.connectToMachine
+            }
+        }
+        mocks[0].enqueue(.text(#"{"plane":1,"payload":{"type":10026010,"messages":[{"plane":0,"payload":{"conv":0,"payload":{"type":1}}}]}}"#))
+        try await waitUntil(timeout: 2) { session.status == "Waiting for remote desktop…" }
+        XCTAssertFalse(session.connectionFailed)
+        mocks[0].enqueue(.text(#"{"plane":2,"payload":{"machineID":"SG_DEMO"}}"#))
+        mocks[0].enqueue(.text(#"{"plane":2,"payload":{"plane":0,"payload":{"type":-1412623820}}}"#))
+        try await waitUntil(timeout: 2) { session.isSessionReady }
+        XCTAssertTrue(session.isSessionReady)
+        XCTAssertEqual(session.status, "Connected")
+        session.disconnect()
+    }
+
+    @MainActor
+    func testBatchedRemoteUserAcceptKeepsWaitingPastTheNormalTimeout() async throws {
+        var mocks: [MockWebSocketTransport] = []
+        let session = makeSession(connectToTimeout: 0.3, setupTimeout: 2) { mock in
+            mocks.append(mock)
+        }
+        session.connect()
+        try await finishHandshake(mocks[0])
+        try await waitUntil(timeout: 2) {
+            mocks[0].sent.contains { text in
+                (try? JSONValue.parse(text))?["payload"]["payload"]["type"].int == SHMsg.connectToMachine
+            }
+        }
+        mocks[0].enqueue(.text(#"{"plane":1,"payload":{"type":10026010,"messages":[{"type":10025000}]}}"#))
+        try await waitUntil(timeout: 1) { session.status == "Waiting for the remote user to accept" }
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertFalse(session.connectionFailed)
+        XCTAssertEqual(session.status, "Waiting for the remote user to accept")
         session.disconnect()
     }
 

@@ -111,25 +111,6 @@ struct SessionHostView: View {
                 .padding(.horizontal, 10)
                 .zIndex(10)
             }
-            .overlay(alignment: .bottom) {
-                if session.connectionFailed {
-                    VStack(spacing: 8) {
-                        Text("Disconnected")
-                            .font(.headline)
-                        Text(session.status)
-                            .font(.caption)
-                            .multilineTextAlignment(.center)
-                        Text(AppVersion.label)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Button("Reconnect") { session.connect() }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    .padding(16)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-                    .padding(.bottom, 28)
-                }
-            }
             .overlay(alignment: .topTrailing) {
                 SessionTelemetryOverlay(live: session.live, statusCaption: statusCaption)
                     .padding(.top, toolbarExpanded ? 58 : 52)
@@ -812,7 +793,7 @@ private struct SessionConnectingOverlay: View {
     var hidden: Bool
 
     var body: some View {
-        if !hidden && live.framebufferImage == nil {
+        if !hidden && (live.framebufferImage == nil || session.connectionFailed) {
             VStack(spacing: 12) {
                 if !session.connectionFailed {
                     ProgressView()

@@ -327,7 +327,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     func sendMouseMove(x: Int, y: Int) {
         guard allowsRemoteInput(.mouseMove) else { return }
         guard let mapped = mappedMousePoint(x: x, y: y) else {
-            DiagnosticsLog.shared.log("mouse", "MOVE skipped; canvas bounds not ready x=\(x) y=\(y)")
+            if Date().timeIntervalSince(lastMoveLog) > 2 {
+                lastMoveLog = Date()
+                DiagnosticsLog.shared.log("mouse", "MOVE skipped; canvas bounds not ready")
+            }
             return
         }
         cursor = CGPoint(x: mapped.localX, y: mapped.localY)
@@ -845,22 +848,21 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func handleJSON(_ value: JSONValue) {
+        if !isSessionReady {
+            DiagnosticsLog.shared.log(
+                "session",
+                "Setup inbound",
+                severity: .info,
+                details: SessionConnectPolicy.setupSummary(value)
+            )
+        }
         guard let envelope = PlaneMultiplexer.parseEnvelope(value) else {
+            if resumeTransactionIfPresent(value) { return }
             logUnhandled(value, reason: "missing plane")
             return
         }
         if envelope.plane == SHPlane.techServer {
-            if let transaction = PlaneMultiplexer.parsePlane0Response(envelope.payload) {
-                connectToTimeoutTask?.cancel()
-                if let continuation = pending.removeValue(forKey: transaction.conv) {
-                    continuation.resume(returning: transaction.payload)
-                } else {
-                    DiagnosticsLog.shared.warning(
-                        "session",
-                        "Plane 0 response had no matching transaction",
-                        details: SessionConnectPolicy.unhandledSummary(value)
-                    )
-                }
+            if resumeTransactionIfPresent(envelope.payload) || resumeTransactionIfPresent(value) {
                 return
             }
             logUnhandled(value, reason: "unparsed plane 0")
@@ -877,24 +879,97 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         logUnhandled(value, reason: "unknown plane")
     }
 
+    @discardableResult
+    private func resumeTransactionIfPresent(_ value: JSONValue) -> Bool {
+        guard let transaction = PlaneMultiplexer.parsePlane0Response(value) else { return false }
+        connectToTimeoutTask?.cancel()
+        if let continuation = pending.removeValue(forKey: transaction.conv) {
+            continuation.resume(returning: transaction.payload.object == nil ? value : transaction.payload)
+            return true
+        }
+        DiagnosticsLog.shared.warning(
+            "session",
+            "Plane 0 response had no matching transaction",
+            details: SessionConnectPolicy.setupSummary(value)
+        )
+        return true
+    }
+
     private func handleNotify(_ payload: JSONValue) {
-        switch payload["type"].int ?? 0 {
+        let type = payload["type"].int ?? 0
+        if type == SHPC.notifyBatch {
+            let messages = SessionConnectPolicy.batchMessages(from: payload)
+            DiagnosticsLog.shared.log(
+                "session",
+                "Unpacking session notification batch",
+                severity: .info,
+                details: "count=\(messages.count) nestedTypes=\(SessionConnectPolicy.nestedNotificationTypes(payload).map(String.init).joined(separator: ","))"
+            )
+            for message in messages {
+                dispatchBatchedMessage(message)
+            }
+            return
+        }
+        switch type {
         case SHPC.notifyRemoteUserAccept:
             waitingForRemoteAccept = true
             status = "Waiting for the remote user to accept"
             note("Remote user accept required")
+            extendConnectTimeout(SessionConnectPolicy.remoteAcceptTimeout)
             startSetupWatchdog(generation: connectGeneration, timeout: SessionConnectPolicy.remoteAcceptTimeout)
         case SHPC.notifySGUpdating:
             status = "Remote machine is updating"
             note("Remote machine is updating")
             startSetupWatchdog(generation: connectGeneration)
+        case SHPC.notifyMachineAdded, SHPC.notifyMachineOnline, SHPC.notifyMachineOffline,
+             SHPC.notifyMachineRemoved, SHPC.notifyMachineRemovedByID,
+             SHPC.notifyMachineDataChanged, SHPC.notifyMachineFilterableChanged,
+             SHPC.notifyListChanged, SHPC.notifyCustomerLiveChanged:
+            DiagnosticsLog.shared.log(
+                "session",
+                "Session notification",
+                severity: .info,
+                details: "type=\(type)"
+            )
         default:
             DiagnosticsLog.shared.log(
                 "session",
                 "Unhandled session notification",
                 severity: .warning,
-                details: "type=\(payload["type"].int ?? 0)"
+                details: "type=\(type)"
             )
+        }
+    }
+
+    private func dispatchBatchedMessage(_ message: JSONValue) {
+        if message["plane"].int != nil {
+            handleJSON(message)
+            return
+        }
+        if resumeTransactionIfPresent(message) {
+            return
+        }
+        if message["payload"]["conv"].int != nil, resumeTransactionIfPresent(message["payload"]) {
+            return
+        }
+        handleNotify(message)
+    }
+
+    private func extendConnectTimeout(_ timeout: TimeInterval) {
+        guard let current = pending.keys.sorted().first else { return }
+        connectToTimeoutTask?.cancel()
+        connectToTimeoutTask = Task { [weak self] in
+            let nanoseconds = UInt64(max(timeout, 0.05) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            guard let self, !Task.isCancelled else { return }
+            if let pendingContinuation = self.pending.removeValue(forKey: current) {
+                DiagnosticsLog.shared.warning(
+                    "session",
+                    "Timed out waiting for transaction response",
+                    details: "conv=\(current) timeout=\(timeout)s target=\(self.launch.targetID) waitingForRemoteAccept=\(self.waitingForRemoteAccept)"
+                )
+                pendingContinuation.resume(throwing: AuthError.transport("Connection timed out."))
+            }
         }
     }
 
