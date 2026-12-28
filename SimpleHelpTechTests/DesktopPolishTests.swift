@@ -307,6 +307,31 @@ final class SessionQualitySettingsTests: XCTestCase {
             SessionHUDLayout.telemetryText(latencyMs: 4, framesPerSecond: 4).count,
             SessionHUDLayout.telemetryText(latencyMs: 327, framesPerSecond: 12).count
         )
+        XCTAssertEqual(SessionHUDLayout.latencyGrade(latencyMs: 0), .unmeasured)
+        XCTAssertEqual(SessionHUDLayout.latencyGrade(latencyMs: 99), .good)
+        XCTAssertEqual(SessionHUDLayout.latencyGrade(latencyMs: 100), .fair)
+        XCTAssertEqual(SessionHUDLayout.latencyGrade(latencyMs: 250), .fair)
+        XCTAssertEqual(SessionHUDLayout.latencyGrade(latencyMs: 251), .poor)
+        XCTAssertEqual(SessionHUDLayout.latencyGrade(latencyMs: 351), .poor)
+        XCTAssertEqual(SessionHUDLayout.frameRateGrade(framesPerSecond: 0), .unmeasured)
+        XCTAssertEqual(SessionHUDLayout.frameRateGrade(framesPerSecond: 2), .poor)
+        XCTAssertEqual(SessionHUDLayout.frameRateGrade(framesPerSecond: 2, idle: true), .unmeasured)
+        XCTAssertEqual(SessionHUDLayout.frameRateGrade(framesPerSecond: 3), .fair)
+        XCTAssertEqual(SessionHUDLayout.frameRateGrade(framesPerSecond: 7), .fair)
+        XCTAssertEqual(SessionHUDLayout.frameRateGrade(framesPerSecond: 8), .good)
+        XCTAssertFalse(performance.frameRateIdle)
+        performance.noteFrame(at: start.addingTimeInterval(0.20))
+        XCTAssertFalse(performance.frameRateIdle)
+        XCTAssertEqual(performance.framesPerSecond, 2)
+        XCTAssertEqual(
+            SessionHUDLayout.frameRateGrade(framesPerSecond: performance.framesPerSecond, idle: performance.frameRateIdle),
+            .poor
+        )
+        performance.noteFrame(at: start.addingTimeInterval(2.5))
+        XCTAssertTrue(performance.frameRateIdle)
+        performance.noteInput(at: start.addingTimeInterval(2.6))
+        performance.noteFrame(at: start.addingTimeInterval(2.7))
+        XCTAssertFalse(performance.frameRateIdle)
         XCTAssertTrue(SessionHUDLayout.showsMenuTitle(containerWidth: 844, regularSizeClass: false))
         XCTAssertFalse(SessionHUDLayout.showsMenuTitle(containerWidth: 390, regularSizeClass: false))
         XCTAssertEqual(

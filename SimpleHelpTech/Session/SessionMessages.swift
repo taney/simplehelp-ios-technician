@@ -141,10 +141,40 @@ enum SessionHUDLayout {
     }
 
     static func telemetryText(latencyMs: Int, framesPerSecond: Double) -> String {
-        let latency = latencyMs > 0 ? String(format: "%4d ms", min(latencyMs, 9999)) : "   — ms"
-        let fps = framesPerSecond > 0 ? String(format: "%2.0f fps", min(framesPerSecond, 99)) : " — fps"
-        return "\(latency) · \(fps)"
+        "\(latencyText(latencyMs: latencyMs)) · \(frameRateText(framesPerSecond: framesPerSecond))"
     }
+
+    static func latencyText(latencyMs: Int) -> String {
+        latencyMs > 0 ? String(format: "%4d ms", min(latencyMs, 9999)) : "   — ms"
+    }
+
+    static func frameRateText(framesPerSecond: Double) -> String {
+        framesPerSecond > 0 ? String(format: "%2.0f fps", min(framesPerSecond, 99)) : " — fps"
+    }
+
+    /// Green under 100 ms, yellow from 100 through 250 ms, red above 250 ms.
+    static func latencyGrade(latencyMs: Int) -> SessionTelemetryGrade {
+        guard latencyMs > 0 else { return .unmeasured }
+        if latencyMs < 100 { return .good }
+        if latencyMs <= 250 { return .fair }
+        return .poor
+    }
+
+    /// Green at 8 fps or higher, yellow from 3 through 7 fps, red at 2 fps or lower.
+    /// Zero, or an idle gap with no input, stays neutral.
+    static func frameRateGrade(framesPerSecond: Double, idle: Bool = false) -> SessionTelemetryGrade {
+        guard !idle, framesPerSecond > 0 else { return .unmeasured }
+        if framesPerSecond >= 8 { return .good }
+        if framesPerSecond > 2 { return .fair }
+        return .poor
+    }
+}
+
+enum SessionTelemetryGrade: String, Equatable {
+    case good
+    case fair
+    case poor
+    case unmeasured
 }
 
 enum SessionChrome {

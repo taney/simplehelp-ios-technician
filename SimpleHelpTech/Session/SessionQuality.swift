@@ -96,8 +96,13 @@ enum SessionQuality: String, CaseIterable, Identifiable {
 struct SessionPerformance: Equatable {
     var framesPerSecond: Double = 0
     var latencyMs: Int = 0
+    /// True before the first measured frame, and after a quiet gap with no input.
+    /// Updated only when a frame arrives, so the pill needs no extra timer.
+    var frameRateIdle = true
     private var frameTimes: [Date] = []
     private var lastInputAt: Date?
+    private var lastFrameAt: Date?
+    private var lastInputForActivity: Date?
 
     var pillTitle: String {
         SessionHUDLayout.telemetryText(latencyMs: latencyMs, framesPerSecond: framesPerSecond)
@@ -105,9 +110,11 @@ struct SessionPerformance: Equatable {
 
     mutating func noteInput(at date: Date = Date()) {
         lastInputAt = date
+        lastInputForActivity = date
     }
 
     mutating func noteFrame(at date: Date = Date()) {
+        let previousFrameAt = lastFrameAt
         frameTimes.append(date)
         frameTimes.removeAll { date.timeIntervalSince($0) > 1.0 }
         framesPerSecond = Double(frameTimes.count)
@@ -115,6 +122,19 @@ struct SessionPerformance: Equatable {
             latencyMs = max(Int(date.timeIntervalSince(lastInputAt) * 1000), 1)
             self.lastInputAt = nil
         }
+        let inputSincePreviousFrame: Bool
+        if let previousFrameAt, let lastInputForActivity {
+            inputSincePreviousFrame = lastInputForActivity > previousFrameAt && lastInputForActivity <= date
+        } else {
+            inputSincePreviousFrame = lastInputForActivity != nil && previousFrameAt == nil
+        }
+        if let previousFrameAt {
+            let gap = date.timeIntervalSince(previousFrameAt)
+            frameRateIdle = gap > 1.0 && !inputSincePreviousFrame
+        } else {
+            frameRateIdle = !inputSincePreviousFrame
+        }
+        lastFrameAt = date
     }
 }
 

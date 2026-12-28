@@ -23,9 +23,13 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.14`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.15`**
 
 ---
+
+## Highlights in `v2.1.15`
+
+- **Color-Coded Session Stats** — The in-session pill colors latency and frame rate separately. Latency is green under 100 ms, yellow from 100 through 250 ms, and red above 250 ms. Frame rate is green at 8 fps or higher, yellow from 3 through 7 fps, and red at 2 fps or lower during active use. A value that has not been measured yet, or a frame rate after the remote screen has been idle with no input, stays neutral. The colors reuse the existing measurements and do not add polling or change Auto or manual quality.
 
 ## Highlights in `v2.1.14`
 
@@ -146,7 +150,7 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ## Download, Sign & Sideload
 
-### Current Test Build: `v2.1.14` (build `115` or higher)
+### Current Test Build: `v2.1.15` (build `118` or higher)
 
 This test version is produced by the [Build iOS IPA](.github/workflows/build-ios.yml) GitHub Actions workflow as an unsigned `.ipa` artifact. A GitHub Release is not published for the test build.
 
@@ -159,9 +163,9 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 
 ### Install on iPhone / iPhone Duo
 
-1. Download the unsigned `SimpleHelpTech-v2.1.14-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
+1. Download the unsigned `SimpleHelpTech-v2.1.15-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
 2. Sign and install using **ArcticSign**, **AltStore**, **SideStore**, **Sideloadly**, or **Apple Configurator**.
-3. Launch the app and confirm the version label reads **v2.1.14** with the matching build number.
+3. Launch the app and confirm the version label reads **v2.1.15** with the matching build number.
 4. Confirm your SimpleHelp server URL and sign in with your technician credentials.
 5. Leave quality on **Auto**, or pick Crisp, Balanced, or Low-Bandwidth. If a remote session stays on **Connecting** and the machine never answers, wait for the timeout and automatic retry, then tap **Reconnect** if needed.
 
@@ -174,7 +178,7 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.14-b115-unsigned.ipa
+unzip SimpleHelpTech-v2.1.15-b118-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -246,6 +250,11 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.15 (build 118+)
+- The session statistics pill colors latency and frame rate independently.
+- Latency is green under 100 ms, yellow from 100 through 250 ms, and red above 250 ms.
+- Frame rate is green at 8 fps or higher, yellow from 3 through 7 fps, and red at 2 fps or lower during active use. An unmeasured value, or a quiet screen with no input, stays neutral.
 
 ### v2.1.14 (build 115+)
 - Auto is the default connection mode and can be overridden with Crisp, Balanced, or Low-Bandwidth.

@@ -770,12 +770,21 @@ private struct SessionTelemetryOverlay: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(live.performance.pillTitle)
-                .font(.caption2.monospacedDigit())
-                .lineLimit(1)
-                .frame(width: SessionHUDLayout.telemetryPillWidth, alignment: .center)
-                .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
+            HStack(spacing: 0) {
+                Text(SessionHUDLayout.latencyText(latencyMs: live.performance.latencyMs))
+                    .foregroundStyle(telemetryColor(SessionHUDLayout.latencyGrade(latencyMs: live.performance.latencyMs)))
+                Text(" · ")
+                    .foregroundStyle(.secondary)
+                Text(SessionHUDLayout.frameRateText(framesPerSecond: live.performance.framesPerSecond))
+                    .foregroundStyle(telemetryColor(SessionHUDLayout.frameRateGrade(framesPerSecond: live.performance.framesPerSecond, idle: live.performance.frameRateIdle)))
+            }
+            .font(.caption2.monospacedDigit())
+            .lineLimit(1)
+            .frame(width: SessionHUDLayout.telemetryPillWidth, alignment: .center)
+            .padding(.vertical, 4)
+            .background(.ultraThinMaterial, in: Capsule())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(live.performance.pillTitle)
             Text(statusCaption)
                 .font(.caption2)
                 .lineLimit(1)
@@ -783,6 +792,19 @@ private struct SessionTelemetryOverlay: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(.ultraThinMaterial, in: Capsule())
+        }
+    }
+
+    private func telemetryColor(_ grade: SessionTelemetryGrade) -> Color {
+        switch grade {
+        case .good:
+            return Color(red: 0.10, green: 0.48, blue: 0.22)
+        case .fair:
+            return Color(red: 0.62, green: 0.42, blue: 0.02)
+        case .poor:
+            return Color(red: 0.72, green: 0.12, blue: 0.12)
+        case .unmeasured:
+            return .secondary
         }
     }
 }
