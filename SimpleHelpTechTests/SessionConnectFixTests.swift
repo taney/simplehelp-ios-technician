@@ -50,7 +50,7 @@ final class SessionConnectFixTests: XCTestCase {
 
         let grabsBefore = grabCount(mocks[0])
         try await waitUntil(timeout: 1.5) {
-            session.status == SessionConnectPolicy.requestingScreenAgainStatus || grabCount(mocks[0]) > grabsBefore
+            session.status == SessionConnectPolicy.requestingScreenAgainStatus || self.grabCount(mocks[0]) > grabsBefore
         }
         XCTAssertFalse(session.connectionFailed)
 
