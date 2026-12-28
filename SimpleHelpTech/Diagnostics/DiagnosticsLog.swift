@@ -275,6 +275,7 @@ final class DiagnosticsLog: @unchecked Sendable {
     }
 
     func exportText(header: DiagnosticHeaderContext? = nil) -> String {
+        flushPendingWrites()
         lock.lock()
         let host = serverHost
         let cached = cachedHeader
@@ -311,6 +312,7 @@ final class DiagnosticsLog: @unchecked Sendable {
         events.removeAll()
         lastError = nil
         writesSinceRewrite = 0
+        pendingFileData.removeAll(keepingCapacity: true)
         lock.unlock()
         rewriteFile()
         log("diagnostics", "Diagnostic log cleared")
@@ -333,18 +335,40 @@ final class DiagnosticsLog: @unchecked Sendable {
         if shouldRewrite {
             writesSinceRewrite = 0
         }
-        lock.unlock()
         if shouldRewrite {
+            pendingFileData.removeAll(keepingCapacity: true)
+            lock.unlock()
             rewriteFile()
+        } else if let data = encodedLine(event) {
+            pendingFileData.append(data)
+            let shouldFlush = pendingFileData.count >= 16_384
+            lock.unlock()
+            if shouldFlush {
+                flushPendingFileData()
+            }
         } else {
-            appendLine(event)
+            lock.unlock()
         }
     }
 
-    private func appendLine(_ event: DiagnosticEvent) {
-        guard let fileURL, let data = encodedLine(event) else { return }
+    func flushPendingWrites() {
         lock.lock()
-        defer { lock.unlock() }
+        flushPendingFileDataLocked()
+        lock.unlock()
+    }
+
+    private var pendingFileData = Data()
+
+    private func flushPendingFileData() {
+        lock.lock()
+        flushPendingFileDataLocked()
+        lock.unlock()
+    }
+
+    private func flushPendingFileDataLocked() {
+        guard let fileURL, !pendingFileData.isEmpty else { return }
+        let data = pendingFileData
+        pendingFileData.removeAll(keepingCapacity: true)
         if !FileManager.default.fileExists(atPath: fileURL.path) {
             FileManager.default.createFile(atPath: fileURL.path, contents: data)
             return

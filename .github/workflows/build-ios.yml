@@ -64,7 +64,7 @@ jobs:
           path = Path("project.yml")
           text = path.read_text()
           run_number = int(os.environ["GITHUB_RUN_NUMBER"])
-          build = str(max(run_number, 109))
+          build = str(max(run_number, 111))
           updated, count = re.subn(
               r'CURRENT_PROJECT_VERSION: "[^"]+"',
               f'CURRENT_PROJECT_VERSION: "{build}"',

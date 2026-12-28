@@ -84,6 +84,7 @@ final class DiagnosticLogTests: XCTestCase {
         let url = temporaryLogURL()
         let writer = DiagnosticsLog(capacity: 10, fileURL: url)
         writer.log("session", "persisted across disconnect")
+        writer.flushPendingWrites()
         let reader = DiagnosticsLog(capacity: 10, fileURL: url)
         XCTAssertEqual(reader.snapshot().map(\.message), ["persisted across disconnect"])
     }

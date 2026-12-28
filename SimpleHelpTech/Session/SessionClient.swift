@@ -84,6 +84,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private var lastMoveLog = Date.distantPast
     private var lastFramebufferPublish = Date.distantPast
     private var pendingFramebufferPublish = false
+    private var pendingMouseMove: [String: Any]?
+    private var mouseMoveFlushScheduled = false
+    private var lastFrameArrival = Date.distantPast
+    private var lastPerfLog = Date.distantPast
+    private var tilesSincePerfLog = 0
+    private var drawMillisecondsSincePerfLog = 0.0
+    private var publishMillisecondsSincePerfLog = 0.0
     private var terminalStarted = false
     private var superKeyLatched = false
 
@@ -365,6 +372,25 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func enqueueMouse(_ payload: [String: Any]) {
+        if payload["type"] as? Int == SHMsg.mouseMove {
+            pendingMouseMove = payload
+            guard !mouseMoveFlushScheduled else { return }
+            mouseMoveFlushScheduled = true
+            mouseSender.enqueue { [weak self] in
+                guard let self else { return }
+                self.mouseMoveFlushScheduled = false
+                guard let move = self.pendingMouseMove else { return }
+                self.pendingMouseMove = nil
+                try? await self.sendSession(subplane: 0, payload: move)
+            }
+            return
+        }
+        if let move = pendingMouseMove {
+            pendingMouseMove = nil
+            mouseSender.enqueue { [weak self] in
+                try? await self?.sendSession(subplane: 0, payload: move)
+            }
+        }
         mouseSender.enqueue { [weak self] in
             try? await self?.sendSession(subplane: 0, payload: payload)
         }
@@ -758,11 +784,19 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     nonisolated func socket(_ socket: WebTechSocket, didReceiveJSON value: JSONValue) {
-        Task { @MainActor in self.handleJSON(value) }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { self.handleJSON(value) }
+        } else {
+            Task { @MainActor in self.handleJSON(value) }
+        }
     }
 
     nonisolated func socket(_ socket: WebTechSocket, didReceiveBinary data: Data) {
-        Task { @MainActor in self.handleBinary(data) }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { self.handleBinary(data) }
+        } else {
+            Task { @MainActor in self.handleBinary(data) }
+        }
     }
 
     nonisolated func socket(_ socket: WebTechSocket, didChangeState state: WebTechSocketState, detail: String) {
@@ -1134,16 +1168,21 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             }
         case SHMsg.screenPacketAsPNG:
             drawJSONTile(payload)
+            publishFramebuffer()
         case SHMsg.screenPacketBatch:
             for message in payload["messages"].array ?? [] {
                 drawJSONTile(message)
             }
+            publishFramebuffer()
         default:
             break
         }
     }
 
     private func handleBinary(_ data: Data) {
+        let started = Date()
+        let gapMs = lastFrameArrival == .distantPast ? 0 : Int(started.timeIntervalSince(lastFrameArrival) * 1000)
+        lastFrameArrival = started
         do {
             let frame = try SHWBDecoder.decode(data)
             guard let display = selectedDisplay else { return }
@@ -1154,9 +1193,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
                 if drawn {
                     DiagnosticsLog.shared.noteTileDrawn()
                     tilesDrawnSinceSwitch += 1
+                    tilesSincePerfLog += 1
                 }
             }
+            drawMillisecondsSincePerfLog += Date().timeIntervalSince(started) * 1000
             publishFramebuffer()
+            notePerformance(frameGapMs: gapMs)
         } catch {
             DiagnosticsLog.shared.error("shwb", String(describing: error))
         }
@@ -1179,7 +1221,6 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         if drawn {
             DiagnosticsLog.shared.noteTileDrawn()
             tilesDrawnSinceSwitch += 1
-            publishFramebuffer()
         }
     }
 
@@ -1191,10 +1232,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func handleAsync(_ payload: JSONValue) {
-        DiagnosticsLog.shared.log(
-            "session",
-            "ASYNC inbound type=\(payload["type"].int ?? 0) conv=\(payload["conv"].string ?? "") commandType=\(payload["command"]["type"].int ?? 0)"
-        )
+        let type = payload["type"].int ?? 0
+        if type != -1061158856 && type != -1061158855 {
+            DiagnosticsLog.shared.log(
+                "session",
+                "ASYNC inbound type=\(type) conv=\(payload["conv"].string ?? "") commandType=\(payload["command"]["type"].int ?? 0)"
+            )
+        }
         if payload["type"].int == SHMsg.commandSessionInfo || payload["machineTitle"].string != nil {
             machineTitle = payload["machineTitle"].string ?? machineTitle
             hostname = payload["hostname"].string ?? hostname
@@ -1415,8 +1459,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func publishFramebuffer(force: Bool = false) {
-        let interval = quality.clientPublishInterval
-        if !force, interval > 0, Date().timeIntervalSince(lastFramebufferPublish) < interval {
+        let interval = max(quality.clientPublishInterval, 1.0 / 60.0)
+        if !force, Date().timeIntervalSince(lastFramebufferPublish) < interval {
             if !pendingFramebufferPublish {
                 pendingFramebufferPublish = true
                 let delay = interval
@@ -1431,10 +1475,26 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
         pendingFramebufferPublish = false
         lastFramebufferPublish = Date()
+        let started = Date()
         live.noteFrame()
-        if let image = framebuffer.image {
+        if let image = framebuffer.snapshot() {
             framebufferImage = UIImage(cgImage: image)
         }
+        publishMillisecondsSincePerfLog += Date().timeIntervalSince(started) * 1000
+    }
+
+    private func notePerformance(frameGapMs: Int) {
+        guard Date().timeIntervalSince(lastPerfLog) >= 2 else { return }
+        lastPerfLog = Date()
+        DiagnosticsLog.shared.log(
+            "perf",
+            "Session timing",
+            severity: .info,
+            details: "tiles=\(tilesSincePerfLog) drawMs=\(Int(drawMillisecondsSincePerfLog.rounded())) publishMs=\(Int(publishMillisecondsSincePerfLog.rounded())) frameGapMs=\(frameGapMs) canvas=\(framebuffer.width)x\(framebuffer.height)"
+        )
+        tilesSincePerfLog = 0
+        drawMillisecondsSincePerfLog = 0
+        publishMillisecondsSincePerfLog = 0
     }
 
     private func note(_ message: String) {

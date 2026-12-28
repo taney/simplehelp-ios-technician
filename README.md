@@ -23,9 +23,16 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.11`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.12`**
 
 ---
+
+## Highlights in `v2.1.12`
+
+- **Faster Screen Updates** — Tiles are drawn into the framebuffer without copying the whole desktop image after every tile. The canvas publishes at most once per display refresh.
+- **Snappier Pointer Input** — Pointer moves are coalesced to the latest position, and pointer motion no longer redraws the remote canvas until a new frame arrives.
+- **Less Diagnostic Overhead** — High-frequency cursor packets are no longer written to the log on every message, and diagnostic lines are buffered instead of opening the log file for each event.
+- **Session Timing Log** — Every couple of seconds the log records tile count, draw time, publish time, and frame gap so a later log can separate network delay from app processing delay.
 
 ## Highlights in `v2.1.11`
 
@@ -123,7 +130,7 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ## Download, Sign & Sideload
 
-### Current Test Build: `v2.1.11` (build `109` or higher)
+### Current Test Build: `v2.1.12` (build `111` or higher)
 
 This test version is produced by the [Build iOS IPA](.github/workflows/build-ios.yml) GitHub Actions workflow as an unsigned `.ipa` artifact. A GitHub Release is not published for the test build.
 
@@ -136,9 +143,9 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 
 ### Install on iPhone / iPhone Duo
 
-1. Download the unsigned `SimpleHelpTech-v2.1.11-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
+1. Download the unsigned `SimpleHelpTech-v2.1.12-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
 2. Sign and install using **ArcticSign**, **AltStore**, **SideStore**, **Sideloadly**, or **Apple Configurator**.
-3. Launch the app and confirm the version label reads **v2.1.11** with the matching build number.
+3. Launch the app and confirm the version label reads **v2.1.12** with the matching build number.
 4. Confirm your SimpleHelp server URL and sign in with your technician credentials.
 5. If a remote session stays on **Connecting** and the machine never answers, wait for the timeout, then tap **Reconnect** for one fresh attempt.
 
@@ -151,7 +158,7 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.11-b109-unsigned.ipa
+unzip SimpleHelpTech-v2.1.12-b111-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -223,6 +230,12 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.12 (build 111+)
+- Remote desktop tiles no longer rebuild the full canvas image after every tile, and the session publishes frames at display refresh rate.
+- Pointer moves send the latest position instead of queueing every intermediate move, and pointer motion no longer forces a canvas redraw by itself.
+- Cursor packets are omitted from the diagnostic log, and log writes are buffered.
+- A periodic timing line records draw time, publish time, and frame gap without machine names or screen contents.
 
 ### v2.1.11 (build 109+)
 - Session sockets unpack `NOTIFY_BATCH` messages, including batched `connectTo` replies and remote-user approval notices.

@@ -32,13 +32,15 @@ struct RemoteCanvasView: UIViewRepresentable {
                 session.viewportMemory.save(choice, viewport: uiView.currentViewport())
             }
             context.coordinator.lastMonitorKey = monitorKey
+            context.coordinator.lastImage = live.framebufferImage
             uiView.updateImage(live.framebufferImage, displaySize: displaySize, resetViewport: true)
             if let saved = session.viewportMemory.restore(session.monitorChoice) {
                 uiView.applyViewport(saved)
             } else {
                 uiView.zoomToFit()
             }
-        } else {
+        } else if context.coordinator.lastImage !== live.framebufferImage {
+            context.coordinator.lastImage = live.framebufferImage
             uiView.updateImage(live.framebufferImage, displaySize: displaySize, resetViewport: false)
         }
         uiView.updateCursor(live.cursor, visible: session.inputMode == .trackpad || uiView.pointerHovering)
@@ -59,6 +61,7 @@ struct RemoteCanvasView: UIViewRepresentable {
         var lastFit = 0
         var lastOneToOne = 0
         var lastMonitorKey: String?
+        var lastImage: UIImage?
     }
 }
 
