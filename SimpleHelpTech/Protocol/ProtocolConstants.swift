@@ -9,6 +9,7 @@ enum SHPC {
     static let waitForAuthorisation = 190
     static let notifyListChanged = 10001000
     static let notifyCustomerLiveChanged = 10003000
+    static let notifyTechPresence = 10004000
     static let notifyMachineAdded = 10007000
     static let notifyMachineOnline = 10008000
     static let notifyMachineOffline = 10009000
@@ -16,6 +17,9 @@ enum SHPC {
     static let notifyMachineRemovedByID = 10010001
     static let notifyMachineFilterableChanged = 10011000
     static let notifyMachineDataChanged = 10012000
+    static let notifySessionAdded = 10013000
+    static let notifySessionRemoved = 10014000
+    static let notifyUnknown23000 = 10023000
     static let notifySGUpdating = 10024000
     static let notifyRemoteUserAccept = 10025000
     static let notifyBatch = 10026010

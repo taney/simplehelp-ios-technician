@@ -23,9 +23,18 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.12`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.13`**
 
 ---
+
+## Highlights in `v2.1.13`
+
+- **Slow Machines Can Finish Connecting** — `connectTo` now waits up to 60 seconds. A machine that answers after about 20 seconds is no longer disconnected just before its reply arrives.
+- **Setup Timeout Starts After the Reply** — The remote-desktop setup timer starts only after `connectTo` succeeds, so a slow reply does not consume the setup window.
+- **Hard Stop Still Ends a Dead Connection** — If the machine never answers, the app closes the socket and shows one error with **Reconnect**.
+- **Console Notifications Are Not Connect Failures** — Session sockets ignore routine console notices such as `10004000`, `10013000`, and `10023000` instead of logging them as unhandled errors.
+- **Connection Timing Without Private Data** — The log records how many milliseconds `connectTo` waited, without credentials or message contents.
+- **Logs Survive Background and Close** — Diagnostic lines are flushed when the app leaves the foreground, and warnings are written immediately.
 
 ## Highlights in `v2.1.12`
 
@@ -130,7 +139,7 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ## Download, Sign & Sideload
 
-### Current Test Build: `v2.1.12` (build `111` or higher)
+### Current Test Build: `v2.1.13` (build `113` or higher)
 
 This test version is produced by the [Build iOS IPA](.github/workflows/build-ios.yml) GitHub Actions workflow as an unsigned `.ipa` artifact. A GitHub Release is not published for the test build.
 
@@ -143,22 +152,22 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 
 ### Install on iPhone / iPhone Duo
 
-1. Download the unsigned `SimpleHelpTech-v2.1.12-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
+1. Download the unsigned `SimpleHelpTech-v2.1.13-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
 2. Sign and install using **ArcticSign**, **AltStore**, **SideStore**, **Sideloadly**, or **Apple Configurator**.
-3. Launch the app and confirm the version label reads **v2.1.12** with the matching build number.
+3. Launch the app and confirm the version label reads **v2.1.13** with the matching build number.
 4. Confirm your SimpleHelp server URL and sign in with your technician credentials.
 5. If a remote session stays on **Connecting** and the machine never answers, wait for the timeout, then tap **Reconnect** for one fresh attempt.
 
 ### If a connection stalls
 
-1. Leave the session open. After about 20 seconds without a `connectTo` reply, or 30 seconds without remote-desktop setup, the app stops waiting and closes the stalled socket.
+1. Leave the session open. A slow machine may take about 20 seconds to answer. After 60 seconds without a `connectTo` reply, or 45 seconds after that reply without remote-desktop setup, the app stops waiting and closes the stalled socket.
 2. Read the timeout message, then tap **Reconnect**.
-3. Copy diagnostic logs from Settings or the session menu if you need to inspect the timeout. Logs omit credentials.
+3. Copy diagnostic logs from Settings or the session menu if you need to inspect the timeout. Logs omit credentials and record the connect wait in milliseconds.
 
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.12-b111-unsigned.ipa
+unzip SimpleHelpTech-v2.1.13-b113-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -222,7 +231,7 @@ xcodebuild -project SimpleHelpTech.xcodeproj \
   -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, Keychain persistence, nested groups, pointer/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed, vault storage, Toolbox batch execution, monitor switching, shortcut-bar persistence, pinned/recent ordering, quality presets, LAN IP & disk volume parsing, restart framing, file-transfer models, 4-session multi-session switching, diagnostic log redaction, ring-buffer limits, copy output, stalled-connection timeouts, a single clean reconnect attempt, and unpacking batched session notifications.
+Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, Keychain persistence, nested groups, pointer/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed, vault storage, Toolbox batch execution, monitor switching, shortcut-bar persistence, pinned/recent ordering, quality presets, LAN IP & disk volume parsing, restart framing, file-transfer models, 4-session multi-session switching, diagnostic log redaction, ring-buffer limits, copy output, log flush after backgrounding, stalled-connection timeouts, a delayed `connectTo` reply, a single clean reconnect attempt, and unpacking batched session notifications.
 
 ### GitHub Actions CI
 Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) runs on the `xcode-27` runner to generate the project, execute unit tests, and archive an unsigned Release `.ipa` (plus a signed `.ipa` when `IOS_P12_BASE64`, `IOS_P12_PASSWORD`, and `IOS_PROVISION_BASE64` secrets are configured). GitHub Releases are published from `main` and version tags. Feature-branch test builds keep the unsigned IPA as a workflow artifact.
@@ -230,6 +239,12 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.13 (build 113+)
+- `connectTo` waits up to 60 seconds so a slow remote machine can answer after about 20 seconds.
+- The setup timer starts after the `connectTo` reply, and a connection that never answers still ends with one error and **Reconnect**.
+- Routine console notifications are ignored during a session instead of being logged as unhandled errors.
+- Connect timing is logged in milliseconds, and diagnostic lines are flushed when the app backgrounds or closes.
 
 ### v2.1.12 (build 111+)
 - Remote desktop tiles no longer rebuild the full canvas image after every tile, and the session publishes frames at display refresh rate.

@@ -30,6 +30,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private var waitingForRemoteAccept = false
     private let connectToTimeout: TimeInterval
     private let setupTimeout: TimeInterval
+    private var connectToSentAt: Date?
 
     @Published var status = "Connecting"
     @Published var machineTitle = ""
@@ -198,6 +199,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         setupComplete = false
         receivedMachineDetails = false
         waitingForRemoteAccept = false
+        connectToSentAt = nil
         terminalStarted = false
         terminalBytesReceived = 0
         terminalShell = 0
@@ -229,7 +231,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         let token = auth.currentSessionTokenWithSource()
         note("Session token source=\(token.source) length=\(token.token?.count ?? 0)")
         socket.connect(sessionToken: token.token, tokenSource: token.source)
-        startSetupWatchdog(generation: connectGeneration)
+        startSetupWatchdog(
+            generation: connectGeneration,
+            timeout: connectToTimeout + setupTimeout
+        )
     }
 
     func disconnect() {
@@ -825,24 +830,29 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             request = ["type": SHMsg.connectTo, "connectToID": launch.targetID]
         }
         note("Sending \(request["type"] as? Int ?? 0) for \(launch.targetID)")
+        connectToSentAt = Date()
         let generation = connectGeneration
         do {
             let response = try await transact(request, timeout: connectToTimeout)
             guard generation == connectGeneration, !connectionFailed else { return }
-            note("connectTo response type=\(response["type"].int ?? 0)")
+            let elapsed = connectToSentAt.map { SessionConnectPolicy.elapsedMilliseconds(since: $0) } ?? 0
+            note("connectTo response type=\(response["type"].int ?? 0) elapsedMs=\(elapsed)")
+            DiagnosticsLog.shared.flushPendingWrites()
             if response["type"].int == SHPC.license {
                 failConnection(response["note"].string ?? "License limit reached")
             } else {
                 status = "Waiting for remote desktop…"
+                startSetupWatchdog(generation: generation)
             }
         } catch {
             guard generation == connectGeneration, !userEnded, !connectionFailed else { return }
             let timedOut = (error as? AuthError)?.isTimeout == true
                 || error.localizedDescription.localizedCaseInsensitiveContains("timed out")
+            let elapsed = connectToSentAt.map { SessionConnectPolicy.elapsedMilliseconds(since: $0) } ?? 0
             failConnection(
                 timedOut ? SessionConnectPolicy.timedOutStatus : error.localizedDescription,
                 diagnostic: timedOut
-                    ? "connectTo timed out after \(Int(connectToTimeout))s target=\(launch.targetID)"
+                    ? "connectTo timed out after \(Int(connectToTimeout))s elapsedMs=\(elapsed)"
                     : "connectTo failed: \(error.localizedDescription)"
             )
         }
@@ -860,10 +870,11 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
                 try? await Task.sleep(nanoseconds: nanoseconds)
                 guard let self, !Task.isCancelled else { return }
                 if let pendingContinuation = self.pending.removeValue(forKey: current) {
+                    let elapsed = self.connectToSentAt.map { SessionConnectPolicy.elapsedMilliseconds(since: $0) } ?? 0
                     DiagnosticsLog.shared.warning(
                         "session",
                         "Timed out waiting for transaction response",
-                        details: "conv=\(current) timeout=\(timeout)s target=\(self.launch.targetID)"
+                        details: "conv=\(current) timeout=\(timeout)s elapsedMs=\(elapsed)"
                     )
                     pendingContinuation.resume(throwing: AuthError.transport("Connection timed out."))
                 }
@@ -889,6 +900,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
                 severity: .info,
                 details: SessionConnectPolicy.setupSummary(value)
             )
+            DiagnosticsLog.shared.flushPendingWrites()
         }
         guard let envelope = PlaneMultiplexer.parseEnvelope(value) else {
             if resumeTransactionIfPresent(value) { return }
@@ -933,12 +945,15 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         let type = payload["type"].int ?? 0
         if type == SHPC.notifyBatch {
             let messages = SessionConnectPolicy.batchMessages(from: payload)
-            DiagnosticsLog.shared.log(
-                "session",
-                "Unpacking session notification batch",
-                severity: .info,
-                details: "count=\(messages.count) nestedTypes=\(SessionConnectPolicy.nestedNotificationTypes(payload).map(String.init).joined(separator: ","))"
-            )
+            if !isSessionReady {
+                DiagnosticsLog.shared.log(
+                    "session",
+                    "Unpacking session notification batch",
+                    severity: .info,
+                    details: "count=\(messages.count) nestedTypes=\(SessionConnectPolicy.nestedNotificationTypes(payload).map(String.init).joined(separator: ","))"
+                )
+                DiagnosticsLog.shared.flushPendingWrites()
+            }
             for message in messages {
                 dispatchBatchedMessage(message)
             }
@@ -955,23 +970,24 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             status = "Remote machine is updating"
             note("Remote machine is updating")
             startSetupWatchdog(generation: connectGeneration)
-        case SHPC.notifyMachineAdded, SHPC.notifyMachineOnline, SHPC.notifyMachineOffline,
-             SHPC.notifyMachineRemoved, SHPC.notifyMachineRemovedByID,
-             SHPC.notifyMachineDataChanged, SHPC.notifyMachineFilterableChanged,
-             SHPC.notifyListChanged, SHPC.notifyCustomerLiveChanged:
-            DiagnosticsLog.shared.log(
-                "session",
-                "Session notification",
-                severity: .info,
-                details: "type=\(type)"
-            )
         default:
-            DiagnosticsLog.shared.log(
-                "session",
-                "Unhandled session notification",
-                severity: .warning,
-                details: "type=\(type)"
-            )
+            if SessionConnectPolicy.isIgnoredConsoleNotification(type) {
+                if !isSessionReady {
+                    DiagnosticsLog.shared.log(
+                        "session",
+                        "Ignored console notification",
+                        severity: .info,
+                        details: "type=\(type)"
+                    )
+                }
+            } else {
+                DiagnosticsLog.shared.log(
+                    "session",
+                    "Unhandled session notification",
+                    severity: .warning,
+                    details: "type=\(type)"
+                )
+            }
         }
     }
 
@@ -997,10 +1013,11 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             try? await Task.sleep(nanoseconds: nanoseconds)
             guard let self, !Task.isCancelled else { return }
             if let pendingContinuation = self.pending.removeValue(forKey: current) {
+                let elapsed = self.connectToSentAt.map { SessionConnectPolicy.elapsedMilliseconds(since: $0) } ?? 0
                 DiagnosticsLog.shared.warning(
                     "session",
                     "Timed out waiting for transaction response",
-                    details: "conv=\(current) timeout=\(timeout)s target=\(self.launch.targetID) waitingForRemoteAccept=\(self.waitingForRemoteAccept)"
+                    details: "conv=\(current) timeout=\(timeout)s elapsedMs=\(elapsed) waitingForRemoteAccept=\(self.waitingForRemoteAccept)"
                 )
                 pendingContinuation.resume(throwing: AuthError.transport("Connection timed out."))
             }
@@ -1019,7 +1036,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             if self.needsMachinePassword { return }
             self.failConnection(
                 SessionConnectPolicy.setupTimedOutStatus,
-                diagnostic: "Session setup timed out after \(Int(limit))s target=\(self.launch.targetID) ready=\(self.isSessionReady) details=\(self.receivedMachineDetails)"
+                diagnostic: "Session setup timed out after \(Int(limit))s ready=\(self.isSessionReady) details=\(self.receivedMachineDetails)"
             )
         }
     }
@@ -1043,7 +1060,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         isSessionReady = false
         status = message
         note(diagnostic ?? message)
-        DiagnosticsLog.shared.warning("session", diagnostic ?? message, details: "target=\(launch.targetID)")
+        DiagnosticsLog.shared.warning("session", diagnostic ?? message)
+        DiagnosticsLog.shared.flushPendingWrites()
         disconnect()
         connectionFailed = true
         status = message

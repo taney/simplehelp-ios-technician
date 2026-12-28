@@ -1,8 +1,10 @@
 import Foundation
 
 enum SessionConnectPolicy {
-    static let connectToTimeout: TimeInterval = 20
-    static let setupTimeout: TimeInterval = 30
+    /// Slow remote machines can take about 20 seconds to answer `connectTo`.
+    /// Keep a hard stop, with enough margin for that reply to arrive.
+    static let connectToTimeout: TimeInterval = 60
+    static let setupTimeout: TimeInterval = 45
     static let remoteAcceptTimeout: TimeInterval = 90
 
     static let timedOutStatus =
@@ -12,6 +14,25 @@ enum SessionConnectPolicy {
 
     static func timeout(forTestingConnectTo connectTo: TimeInterval?, setup: TimeInterval?) -> (connectTo: TimeInterval, setup: TimeInterval) {
         (connectTo ?? connectToTimeout, setup ?? setupTimeout)
+    }
+
+    static func elapsedMilliseconds(since start: Date, now: Date = Date()) -> Int {
+        max(0, Int((now.timeIntervalSince(start) * 1000).rounded()))
+    }
+
+    /// Console notifications that the WebTech session UI ignores. They are not a connect reply.
+    static func isIgnoredConsoleNotification(_ type: Int) -> Bool {
+        switch type {
+        case SHPC.notifyListChanged, SHPC.notifyCustomerLiveChanged,
+             SHPC.notifyMachineAdded, SHPC.notifyMachineOnline, SHPC.notifyMachineOffline,
+             SHPC.notifyMachineRemoved, SHPC.notifyMachineRemovedByID,
+             SHPC.notifyMachineFilterableChanged, SHPC.notifyMachineDataChanged,
+             SHPC.notifySessionAdded, SHPC.notifySessionRemoved,
+             SHPC.notifyTechPresence, SHPC.notifyUnknown23000:
+            return true
+        default:
+            return false
+        }
     }
 
     static func unhandledSummary(_ value: JSONValue) -> String {

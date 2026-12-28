@@ -188,6 +188,20 @@ final class DiagnosticsLog: @unchecked Sendable {
         self.capacity = max(capacity, 1)
         self.fileURL = fileURL
         loadFromDisk()
+        observeLifecycleFlush()
+    }
+
+    private func observeLifecycleFlush() {
+        let names: [Notification.Name] = [
+            UIApplication.willResignActiveNotification,
+            UIApplication.didEnterBackgroundNotification,
+            UIApplication.willTerminateNotification
+        ]
+        for name in names {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.flushPendingWrites()
+            }
+        }
     }
 
     static func defaultFileURL() -> URL? {
@@ -335,13 +349,14 @@ final class DiagnosticsLog: @unchecked Sendable {
         if shouldRewrite {
             writesSinceRewrite = 0
         }
+        let flushNow = severity == .warning || severity == .error
         if shouldRewrite {
             pendingFileData.removeAll(keepingCapacity: true)
             lock.unlock()
             rewriteFile()
         } else if let data = encodedLine(event) {
             pendingFileData.append(data)
-            let shouldFlush = pendingFileData.count >= 16_384
+            let shouldFlush = flushNow || pendingFileData.count >= 4_096
             lock.unlock()
             if shouldFlush {
                 flushPendingFileData()

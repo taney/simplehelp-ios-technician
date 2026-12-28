@@ -353,10 +353,12 @@ final class AppModel {
     func handleScenePhase(_ phase: ScenePhase) {
         switch phase {
         case .inactive:
+            DiagnosticsLog.shared.flushPendingWrites()
             if isAuthenticated {
                 console.noteLifecyclePause()
             }
         case .background:
+            DiagnosticsLog.shared.flushPendingWrites()
             backgroundedAt = Date()
             if isAuthenticated {
                 console.suspendForBackground()

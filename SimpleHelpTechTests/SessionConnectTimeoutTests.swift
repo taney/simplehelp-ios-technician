@@ -26,6 +26,21 @@ final class SessionConnectTimeoutTests: XCTestCase {
         XCTAssertEqual(SessionConnectPolicy.batchMessages(from: json["payload"]).count, 2)
     }
 
+    func testDefaultConnectTimeoutLeavesRoomForASlowMachine() {
+        XCTAssertGreaterThanOrEqual(SessionConnectPolicy.connectToTimeout, 60)
+        XCTAssertGreaterThan(SessionConnectPolicy.setupTimeout, 30)
+        XCTAssertEqual(SessionConnectPolicy.elapsedMilliseconds(since: Date(timeIntervalSince1970: 10), now: Date(timeIntervalSince1970: 30.03)), 20030)
+    }
+
+    func testConsoleNotificationsAreIgnoredWithoutTreatingThemAsConnectReplies() {
+        XCTAssertTrue(SessionConnectPolicy.isIgnoredConsoleNotification(10004000))
+        XCTAssertTrue(SessionConnectPolicy.isIgnoredConsoleNotification(10013000))
+        XCTAssertTrue(SessionConnectPolicy.isIgnoredConsoleNotification(10023000))
+        XCTAssertTrue(SessionConnectPolicy.isIgnoredConsoleNotification(SHPC.notifyMachineFilterableChanged))
+        XCTAssertFalse(SessionConnectPolicy.isIgnoredConsoleNotification(SHPC.notifyRemoteUserAccept))
+        XCTAssertFalse(SessionConnectPolicy.isIgnoredConsoleNotification(SHPC.notifyBatch))
+    }
+
     func testToolbarStaysExpandedWhileConnectingOrFailed() {
         XCTAssertTrue(SessionToolbarPolicy.shouldKeepExpanded(sessionReady: false, connectionFailed: false, menuOpen: false))
         XCTAssertTrue(SessionToolbarPolicy.shouldKeepExpanded(sessionReady: true, connectionFailed: true, menuOpen: false))
@@ -132,6 +147,33 @@ final class SessionConnectTimeoutTests: XCTestCase {
         mocks[0].enqueue(.text(#"{"plane":2,"payload":{"plane":0,"payload":{"type":-1412623820}}}"#))
         try await waitUntil(timeout: 2) { session.isSessionReady }
         XCTAssertTrue(session.isSessionReady)
+        XCTAssertEqual(session.status, "Connected")
+        session.disconnect()
+    }
+
+    @MainActor
+    func testDelayedConnectToReplyStillCompletesAfterTheOldTwentySecondWindow() async throws {
+        var mocks: [MockWebSocketTransport] = []
+        let session = makeSession(connectToTimeout: 0.8, setupTimeout: 2) { mock in
+            mocks.append(mock)
+        }
+        session.connect()
+        try await finishHandshake(mocks[0])
+        try await waitUntil(timeout: 2) {
+            mocks[0].sent.contains { text in
+                (try? JSONValue.parse(text))?["payload"]["payload"]["type"].int == SHMsg.connectToMachine
+            }
+        }
+        mocks[0].enqueue(.text(#"{"plane":1,"payload":{"type":10026010,"messages":[{"type":10004000},{"type":10023000}]}}"#))
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertFalse(session.connectionFailed)
+        mocks[0].enqueue(.text(#"{"plane":0,"payload":{"conv":0,"payload":{"type":1}}}"#))
+        mocks[0].enqueue(.text(#"{"plane":1,"payload":{"type":10026010,"messages":[{"type":10013000}]}}"#))
+        mocks[0].enqueue(.text(#"{"plane":2,"payload":{"machineID":"SG_DEMO"}}"#))
+        mocks[0].enqueue(.text(#"{"plane":2,"payload":{"plane":0,"payload":{"type":-1412623820}}}"#))
+        try await waitUntil(timeout: 2) { session.isSessionReady }
+        XCTAssertTrue(session.isSessionReady)
+        XCTAssertFalse(session.connectionFailed)
         XCTAssertEqual(session.status, "Connected")
         session.disconnect()
     }
