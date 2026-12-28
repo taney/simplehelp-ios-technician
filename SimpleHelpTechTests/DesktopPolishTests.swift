@@ -289,9 +289,11 @@ final class SessionQualitySettingsTests: XCTestCase {
         let suite = "simplehelp.quality.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
-        XCTAssertEqual(SessionQuality.load(from: defaults), .crisp)
+        XCTAssertEqual(SessionQuality.load(from: defaults), .auto)
         SessionQuality.lowBandwidth.save(to: defaults)
         XCTAssertEqual(SessionQuality.load(from: defaults), .lowBandwidth)
+        SessionQuality.crisp.save(to: defaults)
+        XCTAssertEqual(SessionQuality.load(from: defaults), .crisp)
         defaults.removePersistentDomain(forName: suite)
 
         var performance = SessionPerformance()

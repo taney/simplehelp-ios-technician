@@ -621,7 +621,7 @@ struct SessionHostView: View {
                 }
             }
         } label: {
-            Label(session.quality.shortTitle, systemImage: "speedometer")
+            Label(session.qualityPillTitle, systemImage: "speedometer")
                 .font(.caption.weight(.semibold))
         }
         .buttonStyle(.bordered)
@@ -651,7 +651,7 @@ struct SessionHostView: View {
             }
             HStack {
                 if session.connectionFailed {
-                    Button("Reconnect") { session.connect() }
+                    Button("Reconnect") { session.reconnectFromUser() }
                         .buttonStyle(.borderedProminent)
                 }
                 Button("Close") {
@@ -808,7 +808,7 @@ private struct SessionConnectingOverlay: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 if session.connectionFailed {
-                    Button("Reconnect") { session.connect() }
+                    Button("Reconnect") { session.reconnectFromUser() }
                         .buttonStyle(.borderedProminent)
                 }
             }

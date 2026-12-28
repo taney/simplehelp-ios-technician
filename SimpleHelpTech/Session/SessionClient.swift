@@ -30,7 +30,21 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private var waitingForRemoteAccept = false
     private let connectToTimeout: TimeInterval
     private let setupTimeout: TimeInterval
+    private let automaticRetryLimit: Int
+    private let usesAdaptiveConnectTimeout: Bool
     private var connectToSentAt: Date?
+    private var handshakeStartedAt: Date?
+    private var serverLatencyMs: Int?
+    private var activeConnectTimeout: TimeInterval = SessionConnectPolicy.connectToTimeout
+    private var automaticRetriesUsed = 0
+    private var retryTask: Task<Void, Never>?
+    private var automaticChecksPaused = false
+    private var linkCounters = SessionLinkCounters()
+    private var pendingAutoQuality: SessionQuality?
+    private var pendingAutoQualityCount = 0
+    private var lastAutoSwitchAt = Date.distantPast
+    private var lastAutoEvaluationAt = Date.distantPast
+    private var didSendInitialPing = false
 
     @Published var status = "Connecting"
     @Published var machineTitle = ""
@@ -41,6 +55,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     @Published var monitorChoice: MonitorChoice = .display(0)
     @Published var monitorSwitchGeneration = 0
     @Published var quality: SessionQuality = SessionQuality.load()
+    @Published var effectiveQuality: SessionQuality = SessionQuality.load().grabQuality
     let live = SessionLiveState()
     var performance: SessionPerformance {
         get { live.performance }
@@ -116,7 +131,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         keychain: KeychainStore = KeychainStore(),
         transportFactory: @escaping (URLRequest) -> WebSocketTransporting = { URLSessionWebSocketTransport(request: $0) },
         connectToTimeout: TimeInterval = SessionConnectPolicy.connectToTimeout,
-        setupTimeout: TimeInterval = SessionConnectPolicy.setupTimeout
+        setupTimeout: TimeInterval = SessionConnectPolicy.setupTimeout,
+        automaticRetryLimit: Int = SessionAutoPolicy.automaticRetryLimit
     ) {
         self.launch = launch
         self.settings = settings
@@ -126,10 +142,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         self.transportFactory = transportFactory
         self.connectToTimeout = connectToTimeout
         self.setupTimeout = setupTimeout
+        self.automaticRetryLimit = automaticRetryLimit
+        self.usesAdaptiveConnectTimeout = connectToTimeout == SessionConnectPolicy.connectToTimeout
         self.machineTitle = launch.title
         self.osName = launch.osHint
         self.rememberedMachinePassword = keychain.readMachinePassword(machineID: launch.targetID) ?? ""
         self.quality = SessionQuality.load()
+        self.effectiveQuality = self.quality.grabQuality
         self.isViewOnly = launch.viewOnly
         DiagnosticsLog.shared.log(
             "input",
@@ -200,6 +219,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         receivedMachineDetails = false
         waitingForRemoteAccept = false
         connectToSentAt = nil
+        handshakeStartedAt = Date()
+        didSendInitialPing = false
+        linkCounters = SessionLinkCounters()
+        pendingAutoQuality = nil
+        pendingAutoQualityCount = 0
+        lastAutoEvaluationAt = .distantPast
         terminalStarted = false
         terminalBytesReceived = 0
         terminalShell = 0
@@ -231,10 +256,18 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         let token = auth.currentSessionTokenWithSource()
         note("Session token source=\(token.source) length=\(token.token?.count ?? 0)")
         socket.connect(sessionToken: token.token, tokenSource: token.source)
+        refreshConnectTimeout()
         startSetupWatchdog(
             generation: connectGeneration,
-            timeout: connectToTimeout + setupTimeout
+            timeout: activeConnectTimeout + setupTimeout
         )
+    }
+
+    func reconnectFromUser() {
+        automaticRetriesUsed = 0
+        retryTask?.cancel()
+        retryTask = nil
+        connect()
     }
 
     func disconnect() {
@@ -320,7 +353,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     private func sendMonitorSwitch(generation: Int) async {
         guard let display = selectedDisplay else { return }
-        for payload in DisplayGeometry.monitorSwitchPayloads(for: display, quality: quality) {
+        for payload in DisplayGeometry.monitorSwitchPayloads(for: display, quality: effectiveQuality) {
             guard generation == monitorSwitchGeneration else { return }
             try? await sendSession(subplane: 1, payload: payload)
         }
@@ -329,11 +362,26 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     func setQuality(_ next: SessionQuality) {
         quality = next
         next.save()
-        note("Session quality \(next.title) delay=\(next.suggestedDelay) comp=\(next.compression)")
+        if next == .auto {
+            applyAutoQuality(SessionAutoPolicy.initialQuality(serverLatencyMs: serverLatencyMs), reason: "manual Auto")
+        } else {
+            effectiveQuality = next
+            pendingAutoQuality = nil
+            pendingAutoQualityCount = 0
+        }
+        note("Session quality \(next.title) effective=\(effectiveQuality.title) delay=\(effectiveQuality.suggestedDelay) comp=\(effectiveQuality.compression)")
         Task {
             await requestGrab()
             try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenForceResendAll])
         }
+    }
+
+    func setAutomaticChecksPaused(_ paused: Bool) {
+        automaticChecksPaused = paused
+    }
+
+    var qualityPillTitle: String {
+        quality == .auto ? "Auto · \(effectiveQuality.shortTitle)" : quality.shortTitle
     }
 
     func sendMouseMove(x: Int, y: Int) {
@@ -784,6 +832,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             guard !self.connectionFailed, !self.userEnded else { return }
             self.note("Session metadata ready; sending connectTo for \(self.launch.targetID)")
             self.status = "Connecting to \(self.launch.title)…"
+            self.noteServerHandshakeLatency()
+            self.startInitialPing()
             await self.connectToTarget()
         }
     }
@@ -833,13 +883,16 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         connectToSentAt = Date()
         let generation = connectGeneration
         do {
-            let response = try await transact(request, timeout: connectToTimeout)
+            let response = try await transact(request, timeout: activeConnectTimeout)
             guard generation == connectGeneration, !connectionFailed else { return }
             let elapsed = connectToSentAt.map { SessionConnectPolicy.elapsedMilliseconds(since: $0) } ?? 0
             note("connectTo response type=\(response["type"].int ?? 0) elapsedMs=\(elapsed)")
+            if response["type"].int != SHPC.license {
+                MachineConnectHistory.record(machineID: launch.targetID, connectMs: elapsed)
+            }
             DiagnosticsLog.shared.flushPendingWrites()
             if response["type"].int == SHPC.license {
-                failConnection(response["note"].string ?? "License limit reached")
+                failConnection(response["note"].string ?? "License limit reached", licenseOrPermissionFailure: true)
             } else {
                 status = "Waiting for remote desktop…"
                 startSetupWatchdog(generation: generation)
@@ -852,7 +905,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             failConnection(
                 timedOut ? SessionConnectPolicy.timedOutStatus : error.localizedDescription,
                 diagnostic: timedOut
-                    ? "connectTo timed out after \(Int(connectToTimeout))s elapsedMs=\(elapsed)"
+                    ? "connectTo timed out after \(Int(activeConnectTimeout))s elapsedMs=\(elapsed)"
                     : "connectTo failed: \(error.localizedDescription)"
             )
         }
@@ -1054,8 +1107,15 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         outstanding.values.forEach { $0.resume(returning: .object(["type": .number(1)])) }
     }
 
-    private func failConnection(_ message: String, diagnostic: String? = nil) {
+    private func failConnection(_ message: String, diagnostic: String? = nil, licenseOrPermissionFailure: Bool = false) {
         guard !userEnded else { return }
+        let canRetry = SessionAutoPolicy.shouldAutoRetry(
+            automaticRetriesUsed: automaticRetriesUsed,
+            limit: automaticRetryLimit,
+            userEnded: userEnded,
+            waitingForRemoteAccept: waitingForRemoteAccept,
+            licenseOrPermissionFailure: licenseOrPermissionFailure
+        )
         connectionFailed = true
         isSessionReady = false
         status = message
@@ -1063,6 +1123,24 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         DiagnosticsLog.shared.warning("session", diagnostic ?? message)
         DiagnosticsLog.shared.flushPendingWrites()
         disconnect()
+        if canRetry {
+            automaticRetriesUsed += 1
+            connectionFailed = false
+            let delay = SessionAutoPolicy.retryPlan(
+                serverLatencyMs: serverLatencyMs,
+                previousConnectMs: MachineConnectHistory.previousConnectMs(for: launch.targetID)
+            ).reconnectDelay
+            status = "Retrying connection…"
+            note("Automatic retry \(automaticRetriesUsed) of \(automaticRetryLimit) delayMs=\(Int(delay * 1000))")
+            let generation = connectGeneration
+            retryTask?.cancel()
+            retryTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self, !Task.isCancelled, generation == self.connectGeneration, !self.userEnded else { return }
+                self.connect()
+            }
+            return
+        }
         connectionFailed = true
         status = message
     }
@@ -1203,6 +1281,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         lastFrameArrival = started
         do {
             let frame = try SHWBDecoder.decode(data)
+            linkCounters.notePacket(bytes: data.count)
             guard let display = selectedDisplay else { return }
             for tile in frame.tiles {
                 let scale = DisplayGeometry.scaleFactor(forTileX: tile.x, y: tile.y, displays: displays, fallback: display)
@@ -1214,9 +1293,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
                     tilesSincePerfLog += 1
                 }
             }
-            drawMillisecondsSincePerfLog += Date().timeIntervalSince(started) * 1000
+            let drawMs = Date().timeIntervalSince(started) * 1000
+            drawMillisecondsSincePerfLog += drawMs
+            linkCounters.noteFrame(gapMs: gapMs, drawMs: drawMs, inputResponseMs: live.performance.latencyMs)
             publishFramebuffer()
             notePerformance(frameGapMs: gapMs)
+            evaluateAutoQualityIfNeeded()
         } catch {
             DiagnosticsLog.shared.error("shwb", String(describing: error))
         }
@@ -1357,7 +1439,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     private func requestGrab() async {
         guard let display = selectedDisplay else { return }
-        try? await sendSession(subplane: 1, payload: DisplayGeometry.grabPayload(for: display, quality: quality))
+        try? await sendSession(subplane: 1, payload: DisplayGeometry.grabPayload(for: display, quality: effectiveQuality))
     }
 
     private func sendAsync(command: [String: Any], handler: ((JSONValue) -> Void)? = nil) async {
@@ -1477,7 +1559,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func publishFramebuffer(force: Bool = false) {
-        let interval = max(quality.clientPublishInterval, 1.0 / 60.0)
+        let interval = max(effectiveQuality.clientPublishInterval, 1.0 / 60.0)
         if !force, Date().timeIntervalSince(lastFramebufferPublish) < interval {
             if !pendingFramebufferPublish {
                 pendingFramebufferPublish = true
@@ -1513,6 +1595,94 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         tilesSincePerfLog = 0
         drawMillisecondsSincePerfLog = 0
         publishMillisecondsSincePerfLog = 0
+    }
+
+    private func refreshConnectTimeout() {
+        if usesAdaptiveConnectTimeout {
+            let plan = SessionAutoPolicy.retryPlan(
+                serverLatencyMs: serverLatencyMs,
+                previousConnectMs: MachineConnectHistory.previousConnectMs(for: launch.targetID)
+            )
+            activeConnectTimeout = plan.connectTimeout
+        } else {
+            activeConnectTimeout = connectToTimeout
+        }
+    }
+
+    private func noteServerHandshakeLatency() {
+        guard let handshakeStartedAt else { return }
+        let handshakeMs = SessionConnectPolicy.elapsedMilliseconds(since: handshakeStartedAt)
+        if serverLatencyMs == nil {
+            serverLatencyMs = handshakeMs
+        }
+        refreshConnectTimeout()
+        note("Server handshake elapsedMs=\(handshakeMs) connectTimeout=\(Int(activeConnectTimeout))")
+    }
+
+    private func startInitialPing() {
+        guard !didSendInitialPing else { return }
+        didSendInitialPing = true
+        let generation = connectGeneration
+        Task { [weak self] in
+            guard let self else { return }
+            guard let seconds = await self.socket?.ping() else { return }
+            guard generation == self.connectGeneration else { return }
+            let pingMs = max(1, Int((seconds * 1000).rounded()))
+            self.serverLatencyMs = pingMs
+            self.refreshConnectTimeout()
+            if self.quality == .auto, !self.isSessionReady {
+                self.applyAutoQuality(SessionAutoPolicy.initialQuality(serverLatencyMs: pingMs), reason: "initial ping")
+            }
+            self.note("Server ping elapsedMs=\(pingMs)")
+        }
+    }
+
+    private func applyAutoQuality(_ next: SessionQuality, reason: String) {
+        guard quality == .auto else { return }
+        let resolved = next.grabQuality
+        guard resolved != effectiveQuality else { return }
+        effectiveQuality = resolved
+        lastAutoSwitchAt = Date()
+        note("Auto quality \(resolved.title) reason=\(reason)")
+    }
+
+    private func evaluateAutoQualityIfNeeded() {
+        guard quality == .auto, isSessionReady else { return }
+        let paused = SessionAutoPolicy.shouldPauseAutomaticChecks(
+            backgrounded: automaticChecksPaused,
+            disconnected: connectionFailed || userEnded,
+            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            thermalSeriousOrWorse: ProcessInfo.processInfo.thermalState == .serious
+                || ProcessInfo.processInfo.thermalState == .critical
+        )
+        guard !paused else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastAutoEvaluationAt) >= SessionAutoPolicy.evaluationInterval else { return }
+        lastAutoEvaluationAt = now
+        linkCounters.evaluations += 1
+        let recommended = SessionAutoPolicy.recommendedQuality(
+            serverLatencyMs: serverLatencyMs,
+            downloadBytesPerSecond: linkCounters.downloadBytesPerSecond(now: now),
+            frameGapMs: linkCounters.maxFrameGapMs,
+            drawMs: linkCounters.averageDrawMs(),
+            inputResponseMs: linkCounters.inputResponseMs > 0 ? linkCounters.inputResponseMs : nil
+        )
+        let decision = SessionAutoPolicy.nextQuality(
+            current: effectiveQuality,
+            recommended: recommended,
+            pending: pendingAutoQuality,
+            pendingCount: pendingAutoQualityCount,
+            secondsSinceLastSwitch: now.timeIntervalSince(lastAutoSwitchAt)
+        )
+        pendingAutoQuality = decision.pending
+        pendingAutoQualityCount = decision.pendingCount
+        linkCounters.resetWindow(now: now)
+        guard decision.switched else { return }
+        applyAutoQuality(decision.quality, reason: "session sample")
+        Task {
+            await requestGrab()
+            try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenForceResendAll])
+        }
     }
 
     private func note(_ message: String) {

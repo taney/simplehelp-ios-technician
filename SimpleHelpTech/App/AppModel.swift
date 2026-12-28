@@ -354,11 +354,13 @@ final class AppModel {
         switch phase {
         case .inactive:
             DiagnosticsLog.shared.flushPendingWrites()
+            liveSessions.values.forEach { $0.setAutomaticChecksPaused(true) }
             if isAuthenticated {
                 console.noteLifecyclePause()
             }
         case .background:
             DiagnosticsLog.shared.flushPendingWrites()
+            liveSessions.values.forEach { $0.setAutomaticChecksPaused(true) }
             backgroundedAt = Date()
             if isAuthenticated {
                 console.suspendForBackground()
@@ -368,6 +370,7 @@ final class AppModel {
                 isLocked = true
             }
         case .active:
+            liveSessions.values.forEach { $0.setAutomaticChecksPaused(false) }
             applyBiometricLockIfNeeded()
             if isAuthenticated, !isLocked {
                 Task { await resumeConsoleIfNeeded(reason: "scene active") }

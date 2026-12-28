@@ -189,6 +189,10 @@ final class MockWebSocketTransport: WebSocketTransporting, @unchecked Sendable {
         }
     }
 
+    func ping() async -> TimeInterval? {
+        0.02
+    }
+
     func cancel() {
         fail(AuthError.transport("cancelled"))
     }

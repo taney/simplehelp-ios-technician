@@ -217,7 +217,8 @@ final class SessionConnectTimeoutTests: XCTestCase {
                 return mock
             },
             connectToTimeout: connectToTimeout,
-            setupTimeout: setupTimeout
+            setupTimeout: setupTimeout,
+            automaticRetryLimit: 0
         )
     }
 

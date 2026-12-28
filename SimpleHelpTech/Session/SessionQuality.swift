@@ -1,6 +1,7 @@
 import Foundation
 
 enum SessionQuality: String, CaseIterable, Identifiable {
+    case auto
     case crisp
     case balanced
     case lowBandwidth
@@ -9,6 +10,7 @@ enum SessionQuality: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .auto: return "Auto"
         case .crisp: return "Crisp"
         case .balanced: return "Balanced"
         case .lowBandwidth: return "Low-Bandwidth"
@@ -17,37 +19,40 @@ enum SessionQuality: String, CaseIterable, Identifiable {
 
     var shortTitle: String {
         switch self {
+        case .auto: return "Auto"
         case .crisp: return "Crisp"
         case .balanced: return "Balanced"
         case .lowBandwidth: return "Low BW"
         }
     }
 
+    var isManual: Bool { self != .auto }
+
     /// SCREEN_GRAB `enc`. WebTech uses ENC_RGB = 3.
     var encoding: Int { 3 }
 
     /// SCREEN_GRAB `fil`. FIL_LARGE = 53 uses 128 px chunks. FIL_SMALL = 52 is the tighter fallback.
     var filter: Int {
-        self == .lowBandwidth ? 52 : 53
+        grabQuality == .lowBandwidth ? 52 : 53
     }
 
     /// SCREEN_GRAB `comp`. WebTech sends COMP_NONE = 100. Lower values ask the server for stronger compression.
     var compression: Int {
-        switch self {
-        case .crisp: return 100
+        switch grabQuality {
+        case .crisp, .auto: return 100
         case .balanced: return 70
         case .lowBandwidth: return 40
         }
     }
 
     var colorDepth: Int {
-        self == .lowBandwidth ? 64 : 256
+        grabQuality == .lowBandwidth ? 64 : 256
     }
 
     /// SCREEN_GRAB `suggested_delay` in milliseconds. Higher values request fewer updates.
     var suggestedDelay: Int {
-        switch self {
-        case .crisp: return 0
+        switch grabQuality {
+        case .crisp, .auto: return 0
         case .balanced: return 40
         case .lowBandwidth: return 120
         }
@@ -55,18 +60,32 @@ enum SessionQuality: String, CaseIterable, Identifiable {
 
     /// Client-side publish throttle used when the server ignores grab quality fields.
     var clientPublishInterval: TimeInterval {
-        switch self {
-        case .crisp: return 0
+        switch grabQuality {
+        case .crisp, .auto: return 0
         case .balanced: return 1.0 / 20.0
         case .lowBandwidth: return 1.0 / 8.0
         }
     }
 
+    /// Auto itself is not a grab preset. Until Auto picks a mode, use Balanced rather than claiming Crisp.
+    var grabQuality: SessionQuality {
+        self == .auto ? .balanced : self
+    }
+
     static let defaultsKey = "session.quality"
-    static let `default`: SessionQuality = .crisp
+    static let migrationKey = "session.quality.autoDefaultApplied"
+    static let `default`: SessionQuality = .auto
 
     static func load(from defaults: UserDefaults = .standard) -> SessionQuality {
-        SessionQuality(rawValue: defaults.string(forKey: defaultsKey) ?? "") ?? .default
+        if !defaults.bool(forKey: migrationKey) {
+            defaults.set(true, forKey: migrationKey)
+            let saved = defaults.string(forKey: defaultsKey)
+            if saved == nil || saved == SessionQuality.crisp.rawValue {
+                SessionQuality.auto.save(to: defaults)
+                return .auto
+            }
+        }
+        return SessionQuality(rawValue: defaults.string(forKey: defaultsKey) ?? "") ?? .default
     }
 
     func save(to defaults: UserDefaults = .standard) {

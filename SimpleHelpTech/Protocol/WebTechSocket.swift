@@ -106,6 +106,10 @@ final class WebTechSocket {
         DiagnosticsLog.shared.noteTextFrame(inbound: false)
     }
 
+    func ping() async -> TimeInterval? {
+        await transport?.ping()
+    }
+
     private func requestLogging(_ request: URLRequest) {
         let origin = request.value(forHTTPHeaderField: "Origin") ?? ""
         let cookiePresent = request.value(forHTTPHeaderField: "Cookie") != nil

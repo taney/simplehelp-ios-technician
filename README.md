@@ -23,9 +23,16 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.13`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.14`**
 
 ---
+
+## Highlights in `v2.1.14`
+
+- **Auto Connection Mode** — Auto is the default. It measures server latency once, then uses existing session traffic to choose Crisp, Balanced, or Low-Bandwidth. A manual choice stays until you return to Auto.
+- **Supported Grab Settings Only** — Auto changes `SCREEN_GRAB` compression, color depth, filter, and suggested delay, plus the local publish interval. It does not change the remote display resolution. The grab area stays at the selected monitor's logical size.
+- **Adaptive Retries** — A failed connection can retry automatically, up to two times, after closing the old socket. Low server latency shortens the reconnect delay. A machine that previously took about 20 seconds to answer still gets a longer wait, up to 60 seconds.
+- **Low Overhead Monitoring** — Auto does not run a repeating ping timer during a normal session. It reuses handshake timing, one optional WebSocket ping, and passive counters, and it pauses when the app is backgrounded, in Low Power Mode, or thermally constrained.
 
 ## Highlights in `v2.1.13`
 
@@ -83,7 +90,7 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 - **Multi-Monitor Switcher** — Switch between `Monitor 1`, `Monitor 2`, …, or `All` right from the floating HUD, with per-monitor zoom and pan memory.
 - **Up to 4 Live Sessions** — Keep up to four remote sessions connected simultaneously with a compact HUD switcher and an **Open Sessions** banner on Machines—hop between servers without re-handshaking.
 - **Bluetooth Mouse, Trackpad & Direct Touch** — Full hover, scroll, right-click, and drag support for hardware pointers on iOS 17+, plus clean direct-touch left-click isolation (two-finger tap or secondary pointer button for right-click).
-- **Quality Presets & Live Telemetry** — Switch between **Crisp**, **Balanced**, and **Low-Bandwidth** presets (updating WebTech `SCREEN_GRAB` compression, color depth, filter, and delay parameters) alongside a live latency / FPS pill.
+- **Quality Presets & Live Telemetry** — Use **Auto**, or switch manually between **Crisp**, **Balanced**, and **Low-Bandwidth**. These update WebTech `SCREEN_GRAB` compression, color depth, filter, and delay parameters, alongside a live latency / FPS pill. Auto does not change remote resolution.
 - **Keyboard Auto-Pan & Customizable Shortcut Bar** — Automatically pans the remote canvas so the cursor stays above the iOS keyboard, paired with a reorderable shortcut bar (`Ctrl+Alt+Del`, `Win+X`, `Alt+Tab`, `Ctrl+Shift+Esc`, `Win+R`, `Esc`, `Tab`, `Copy`, `Paste`, `F1–F12`).
 - **Draggable Split-Screen Terminal** — Side-by-side Remote Desktop + native VT100/ConPTY PowerShell terminal with a draggable divider and pinch-to-zoom.
 - **Device Information, Disk Usage & Remote Reboot** — Inspect multiple LAN/WAN IPs with one-tap copy, monitor local disk usage bars, and trigger confirmed `COMMAND_REBOOT` restarts (with a one-tap Terminal fallback if the bridge does not acknowledge).
@@ -139,7 +146,7 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ## Download, Sign & Sideload
 
-### Current Test Build: `v2.1.13` (build `113` or higher)
+### Current Test Build: `v2.1.14` (build `115` or higher)
 
 This test version is produced by the [Build iOS IPA](.github/workflows/build-ios.yml) GitHub Actions workflow as an unsigned `.ipa` artifact. A GitHub Release is not published for the test build.
 
@@ -152,11 +159,11 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 
 ### Install on iPhone / iPhone Duo
 
-1. Download the unsigned `SimpleHelpTech-v2.1.13-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
+1. Download the unsigned `SimpleHelpTech-v2.1.14-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
 2. Sign and install using **ArcticSign**, **AltStore**, **SideStore**, **Sideloadly**, or **Apple Configurator**.
-3. Launch the app and confirm the version label reads **v2.1.13** with the matching build number.
+3. Launch the app and confirm the version label reads **v2.1.14** with the matching build number.
 4. Confirm your SimpleHelp server URL and sign in with your technician credentials.
-5. If a remote session stays on **Connecting** and the machine never answers, wait for the timeout, then tap **Reconnect** for one fresh attempt.
+5. Leave quality on **Auto**, or pick Crisp, Balanced, or Low-Bandwidth. If a remote session stays on **Connecting** and the machine never answers, wait for the timeout and automatic retry, then tap **Reconnect** if needed.
 
 ### If a connection stalls
 
@@ -167,7 +174,7 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.13-b113-unsigned.ipa
+unzip SimpleHelpTech-v2.1.14-b115-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -231,7 +238,7 @@ xcodebuild -project SimpleHelpTech.xcodeproj \
   -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, Keychain persistence, nested groups, pointer/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed, vault storage, Toolbox batch execution, monitor switching, shortcut-bar persistence, pinned/recent ordering, quality presets, LAN IP & disk volume parsing, restart framing, file-transfer models, 4-session multi-session switching, diagnostic log redaction, ring-buffer limits, copy output, log flush after backgrounding, stalled-connection timeouts, a delayed `connectTo` reply, a single clean reconnect attempt, and unpacking batched session notifications.
+Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, Keychain persistence, nested groups, pointer/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed, vault storage, Toolbox batch execution, monitor switching, shortcut-bar persistence, pinned/recent ordering, quality presets, LAN IP & disk volume parsing, restart framing, file-transfer models, 4-session multi-session switching, diagnostic log redaction, ring-buffer limits, copy output, log flush after backgrounding, stalled-connection timeouts, a delayed `connectTo` reply, a single clean reconnect attempt, unpacking batched session notifications, Auto quality selection, adaptive retry waits, and passive monitoring overhead.
 
 ### GitHub Actions CI
 Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) runs on the `xcode-27` runner to generate the project, execute unit tests, and archive an unsigned Release `.ipa` (plus a signed `.ipa` when `IOS_P12_BASE64`, `IOS_P12_PASSWORD`, and `IOS_PROVISION_BASE64` secrets are configured). GitHub Releases are published from `main` and version tags. Feature-branch test builds keep the unsigned IPA as a workflow artifact.
@@ -239,6 +246,12 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.14 (build 115+)
+- Auto is the default connection mode and can be overridden with Crisp, Balanced, or Low-Bandwidth.
+- Auto uses one latency measurement and passive session counters. It changes supported `SCREEN_GRAB` settings and local publish pacing, not remote resolution.
+- Failed connections retry automatically a limited number of times. Slow machines keep a longer wait based on their previous connect time.
+- Automatic checks pause in the background, in Low Power Mode, and when the device is hot.
 
 ### v2.1.13 (build 113+)
 - `connectTo` waits up to 60 seconds so a slow remote machine can answer after about 20 seconds.
