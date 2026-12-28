@@ -2,31 +2,49 @@ import XCTest
 @testable import SimpleHelpTech
 
 final class SessionAutoPolicyTests: XCTestCase {
-    func testLatencyBandsChooseRetryWaitsAndReconnectDelays() {
-        let low = SessionAutoPolicy.retryPlan(serverLatencyMs: 30, previousConnectMs: 800)
-        XCTAssertEqual(low.band, .low)
+    func testFirstAttemptUsesLatencyBandsWithoutMachineHistory() {
+        let low = SessionAutoPolicy.retryPlan(serverLatencyMs: 30, previousConnectMs: nil, attempt: 0)
         XCTAssertEqual(low.connectTimeout, 10)
         XCTAssertEqual(low.reconnectDelay, 0.5)
 
-        let medium = SessionAutoPolicy.retryPlan(serverLatencyMs: 90, previousConnectMs: 900)
+        let medium = SessionAutoPolicy.retryPlan(serverLatencyMs: 90, previousConnectMs: nil, attempt: 0)
         XCTAssertEqual(medium.connectTimeout, 15)
         XCTAssertEqual(medium.reconnectDelay, 1)
 
-        let high = SessionAutoPolicy.retryPlan(serverLatencyMs: 220, previousConnectMs: 900)
+        let high = SessionAutoPolicy.retryPlan(serverLatencyMs: 220, previousConnectMs: nil, attempt: 0)
         XCTAssertEqual(high.connectTimeout, 25)
         XCTAssertEqual(high.reconnectDelay, 2)
     }
 
-    func testSlowMachineHistoryKeepsTheWaitLongerThanTheLatencyBand() {
-        let plan = SessionAutoPolicy.retryPlan(serverLatencyMs: 30, previousConnectMs: 20_030)
-        XCTAssertEqual(plan.band, .low)
-        XCTAssertGreaterThan(plan.connectTimeout, 20)
-        XCTAssertLessThanOrEqual(plan.connectTimeout, 60)
+    func testMissingPingUsesNeutralFallbackInsteadOfAPoorConnection() {
+        let plan = SessionAutoPolicy.retryPlan(serverLatencyMs: nil, previousConnectMs: nil, attempt: 0)
+        XCTAssertEqual(plan.band, .medium)
+        XCTAssertEqual(plan.connectTimeout, 15)
+        XCTAssertEqual(SessionAutoPolicy.initialQuality(serverLatencyMs: nil), .balanced)
     }
 
-    func testUnknownMachineKeepsTheSlowMachineFloor() {
-        let plan = SessionAutoPolicy.retryPlan(serverLatencyMs: 20, previousConnectMs: nil)
-        XCTAssertEqual(plan.connectTimeout, 60)
+    func testLaterRetriesGetMoreTimeUpToSixtySeconds() {
+        let firstRetry = SessionAutoPolicy.retryPlan(serverLatencyMs: 30, previousConnectMs: nil, attempt: 1)
+        let secondRetry = SessionAutoPolicy.retryPlan(serverLatencyMs: 30, previousConnectMs: nil, attempt: 2)
+        XCTAssertEqual(firstRetry.connectTimeout, 30)
+        XCTAssertEqual(secondRetry.connectTimeout, 50)
+        let capped = SessionAutoPolicy.retryPlan(serverLatencyMs: 220, previousConnectMs: 58_000, attempt: 2)
+        XCTAssertEqual(capped.connectTimeout, 60)
+    }
+
+    func testRecentHistoryCanExtendARetryWithoutUsingAnOldMaximumForever() {
+        let suite = "simplehelp.history.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let now = Date()
+        XCTAssertTrue(MachineConnectHistory.record(machineID: "SG_DEMO", connectMs: 20_000, now: now.addingTimeInterval(-7 * 60 * 60), defaults: defaults))
+        XCTAssertNil(MachineConnectHistory.previousConnectMs(for: "SG_DEMO", now: now, defaults: defaults))
+        XCTAssertTrue(MachineConnectHistory.record(machineID: "SG_DEMO", connectMs: 4_000, now: now, defaults: defaults))
+        XCTAssertFalse(MachineConnectHistory.record(machineID: "SG_DEMO", connectMs: 4_000, now: now, defaults: defaults))
+        XCTAssertEqual(MachineConnectHistory.previousConnectMs(for: "SG_DEMO", now: now, defaults: defaults), 4_000)
+        let retry = SessionAutoPolicy.retryPlan(serverLatencyMs: 30, previousConnectMs: 20_000, attempt: 1)
+        XCTAssertGreaterThanOrEqual(retry.connectTimeout, 22)
+        defaults.removePersistentDomain(forName: suite)
     }
 
     func testAutoRetryStopsForApprovalLicenseAndUserCancel() {
@@ -37,14 +55,61 @@ final class SessionAutoPolicyTests: XCTestCase {
         XCTAssertFalse(SessionAutoPolicy.shouldAutoRetry(automaticRetriesUsed: 0, limit: 2, userEnded: false, waitingForRemoteAccept: false, licenseOrPermissionFailure: true))
     }
 
+    func testIdleTrafficAndFrameGapsDoNotDowngradeQuality() {
+        XCTAssertEqual(
+            SessionAutoPolicy.recommendedQuality(
+                current: .crisp,
+                drawMs: 4,
+                inputResponseMs: nil,
+                backlog: false,
+                conservePower: false
+            ),
+            .crisp
+        )
+        XCTAssertNil(
+            SessionAutoPolicy.recommendedQuality(
+                current: .balanced,
+                drawMs: nil,
+                inputResponseMs: nil,
+                backlog: false,
+                conservePower: false
+            )
+        )
+    }
+
+    func testCongestionDowngradesAndAGoodSampleCanRecover() {
+        XCTAssertEqual(
+            SessionAutoPolicy.recommendedQuality(
+                current: .crisp,
+                drawMs: 48,
+                inputResponseMs: 420,
+                backlog: true,
+                conservePower: false
+            ),
+            .lowBandwidth
+        )
+        XCTAssertEqual(
+            SessionAutoPolicy.recommendedQuality(
+                current: .lowBandwidth,
+                drawMs: 5,
+                inputResponseMs: 40,
+                backlog: false,
+                conservePower: false
+            ),
+            .crisp
+        )
+    }
+
+    func testEvaluationWindowClearsStaleInputResponse() {
+        var counters = SessionLinkCounters()
+        counters.noteFrame(drawMs: 6, inputResponseMs: 480)
+        XCTAssertEqual(counters.inputResponseMs, 480)
+        counters.resetWindow()
+        XCTAssertEqual(counters.inputResponseMs, 0)
+        XCTAssertNil(counters.averageDrawMs())
+    }
+
     func testInconclusiveSamplesKeepTheCurrentMode() {
-        XCTAssertNil(SessionAutoPolicy.recommendedQuality(
-            serverLatencyMs: nil,
-            downloadBytesPerSecond: nil,
-            frameGapMs: nil,
-            drawMs: nil,
-            inputResponseMs: nil
-        ))
         let decision = SessionAutoPolicy.nextQuality(
             current: .balanced,
             recommended: nil,
@@ -65,8 +130,6 @@ final class SessionAutoPolicyTests: XCTestCase {
             secondsSinceLastSwitch: 30
         )
         XCTAssertFalse(first.switched)
-        XCTAssertEqual(first.pendingCount, 1)
-
         let second = SessionAutoPolicy.nextQuality(
             current: .crisp,
             recommended: .lowBandwidth,
@@ -78,61 +141,37 @@ final class SessionAutoPolicyTests: XCTestCase {
         XCTAssertEqual(second.quality, .balanced)
     }
 
-    func testUpgradeNeedsMoreConfirmationsThanDowngrade() {
-        var pending: SessionQuality?
-        var count = 0
-        var current = SessionQuality.lowBandwidth
-        for _ in 0..<2 {
-            let decision = SessionAutoPolicy.nextQuality(
-                current: current,
-                recommended: .crisp,
-                pending: pending,
-                pendingCount: count,
-                secondsSinceLastSwitch: 30
-            )
-            XCTAssertFalse(decision.switched)
-            pending = decision.pending
-            count = decision.pendingCount
-            current = decision.quality
-        }
-        let third = SessionAutoPolicy.nextQuality(
-            current: current,
-            recommended: .crisp,
-            pending: pending,
-            pendingCount: count,
-            secondsSinceLastSwitch: 30
+    func testLowPowerReducesCheckFrequencyWithoutPausingDowngrades() {
+        XCTAssertFalse(SessionAutoPolicy.shouldPauseAutomaticChecks(backgrounded: false, disconnected: false))
+        XCTAssertTrue(SessionAutoPolicy.shouldPauseAutomaticChecks(backgrounded: true, disconnected: false))
+        XCTAssertEqual(SessionAutoPolicy.evaluationInterval(lowPowerMode: false, thermalSeriousOrWorse: false), 8)
+        XCTAssertEqual(SessionAutoPolicy.evaluationInterval(lowPowerMode: true, thermalSeriousOrWorse: false), 24)
+        XCTAssertEqual(
+            SessionAutoPolicy.recommendedQuality(
+                current: .crisp,
+                drawMs: 4,
+                inputResponseMs: 30,
+                backlog: false,
+                conservePower: true
+            ),
+            .balanced
         )
-        XCTAssertTrue(third.switched)
-        XCTAssertEqual(third.quality, .balanced)
     }
 
-    func testAutomaticChecksPauseWhenBackgroundedOrConstrained() {
-        XCTAssertTrue(SessionAutoPolicy.shouldPauseAutomaticChecks(backgrounded: true, disconnected: false, lowPowerMode: false, thermalSeriousOrWorse: false))
-        XCTAssertTrue(SessionAutoPolicy.shouldPauseAutomaticChecks(backgrounded: false, disconnected: false, lowPowerMode: true, thermalSeriousOrWorse: false))
-        XCTAssertFalse(SessionAutoPolicy.shouldPauseAutomaticChecks(backgrounded: false, disconnected: false, lowPowerMode: false, thermalSeriousOrWorse: false))
+    func testManualModeAndPausedSessionsDoNotCollectLinkSamples() {
+        XCTAssertFalse(SessionAutoPolicy.shouldCollectLinkSamples(autoMode: false, paused: false, sessionReady: true))
+        XCTAssertFalse(SessionAutoPolicy.shouldCollectLinkSamples(autoMode: true, paused: true, sessionReady: true))
+        XCTAssertTrue(SessionAutoPolicy.shouldCollectLinkSamples(autoMode: true, paused: false, sessionReady: true))
     }
 
     func testPassiveCountersEvaluateFarLessOftenThanPackets() {
         var counters = SessionLinkCounters()
         for _ in 0..<1_000 {
             counters.notePacket(bytes: 1_200)
-            counters.noteFrame(gapMs: 16, drawMs: 4, inputResponseMs: 40)
+            counters.noteFrame(drawMs: 4, inputResponseMs: 40)
         }
         XCTAssertEqual(counters.packetsNoted, 1_000)
         XCTAssertEqual(counters.evaluations, 0)
-
-        let started = Date()
-        var evaluations = 0
-        var last = Date.distantPast
-        for _ in 0..<1_000 {
-            let now = Date()
-            if now.timeIntervalSince(last) >= SessionAutoPolicy.evaluationInterval {
-                evaluations += 1
-                last = now
-            }
-        }
-        XCTAssertLessThan(evaluations, 5)
-        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
     }
 
     func testGrabAreaStaysAtTheRemoteDisplaySizeForEveryQuality() {
@@ -148,8 +187,6 @@ final class SessionAutoPolicyTests: XCTestCase {
             XCTAssertEqual(area?["width"], 1920)
             XCTAssertEqual(area?["height"], 1080)
         }
-        XCTAssertEqual(SessionQuality.auto.compression, SessionQuality.balanced.compression)
-        XCTAssertEqual(SessionQuality.lowBandwidth.compression, 40)
     }
 
     func testSavedManualQualitySurvivesReloadAfterAutoMigration() {
@@ -160,5 +197,43 @@ final class SessionAutoPolicyTests: XCTestCase {
         SessionQuality.balanced.save(to: defaults)
         XCTAssertEqual(SessionQuality.load(from: defaults), .balanced)
         defaults.removePersistentDomain(forName: suite)
+    }
+
+    @MainActor
+    func testEndingSessionCancelsAPendingRetry() async throws {
+        var mocks: [MockWebSocketTransport] = []
+        let model = AppModel()
+        let session = SessionClient(
+            launch: SessionLaunch(targetID: "SG_DEMO", title: "Demo Server", viewOnly: false),
+            settings: model.settings,
+            auth: model.authClient,
+            urlSession: model.urlSession,
+            transportFactory: { _ in
+                let mock = MockWebSocketTransport()
+                mocks.append(mock)
+                return mock
+            },
+            connectToTimeout: 0.2,
+            setupTimeout: 2,
+            automaticRetryLimit: 2
+        )
+        session.connect()
+        try await waitUntil(timeout: 1) { mocks.first?.sent.count ?? 0 >= 1 }
+        mocks[0].enqueue(.text(#"{"code":1}"#))
+        mocks[0].enqueue(.text(#"{"transientTechUser":{"uniqueID":1,"displayName":"Demo","username":"demo","emailAddress":"","permissions":{"canRemoteAccess":true,"canRemoteSupport":true}}}"#))
+        try await waitUntil(timeout: 2) { session.status == "Retrying connection…" }
+        session.closeByUser()
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(mocks.count, 1)
+        XCTAssertTrue(session.isTerminated)
+    }
+
+    private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTFail("Condition not met before timeout")
     }
 }

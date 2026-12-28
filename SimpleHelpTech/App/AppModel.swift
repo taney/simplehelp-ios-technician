@@ -240,7 +240,7 @@ final class AppModel {
     }
 
     func endLocalSession(_ session: LocalRemoteSession) {
-        liveSessions[session.targetID]?.disconnect()
+        liveSessions[session.targetID]?.closeByUser()
         liveSessions.removeValue(forKey: session.targetID)
         sessionManager.close(targetID: session.targetID)
         localSessions = sessionManager.sessions

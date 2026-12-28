@@ -23,46 +23,50 @@ struct SessionRetryPlan: Equatable {
 enum SessionAutoPolicy {
     static let automaticRetryLimit = 2
     static let evaluationInterval: TimeInterval = 8
+    static let constrainedEvaluationInterval: TimeInterval = 24
     static let minimumSwitchInterval: TimeInterval = 20
     static let downgradeConfirmations = 2
     static let upgradeConfirmations = 3
-    static let slowMachineFloor: TimeInterval = 60
+    static let maximumConnectTimeout: TimeInterval = 60
+    static let pingTimeout: TimeInterval = 0.35
+    static let neutralLatencyMs = 100
 
-    static func retryPlan(serverLatencyMs: Int?, previousConnectMs: Int?) -> SessionRetryPlan {
-        let band = SessionLatencyBand.band(for: serverLatencyMs)
+    static func retryPlan(
+        serverLatencyMs: Int?,
+        previousConnectMs: Int?,
+        attempt: Int
+    ) -> SessionRetryPlan {
+        let measured = serverLatencyMs ?? neutralLatencyMs
+        let band = SessionLatencyBand.band(for: serverLatencyMs == nil ? neutralLatencyMs : measured)
         let baseTimeout: TimeInterval
         let delay: TimeInterval
         switch band {
         case .low:
             baseTimeout = 10
             delay = 0.5
-        case .medium:
+        case .medium, .unknown:
             baseTimeout = 15
             delay = 1
         case .high:
             baseTimeout = 25
             delay = 2
-        case .unknown:
-            baseTimeout = slowMachineFloor
-            delay = 1
         }
 
-        let historyTimeout: TimeInterval
-        if let previousConnectMs, previousConnectMs > 0 {
-            historyTimeout = min(slowMachineFloor, max(baseTimeout, Double(previousConnectMs) / 1000 * 1.5 + 2))
-        } else {
-            // No machine history yet. A fast server reply does not mean the remote machine is fast.
-            historyTimeout = slowMachineFloor
+        let stepped = min(maximumConnectTimeout, baseTimeout + Double(max(attempt, 0)) * 20)
+        var timeout = attempt <= 0 ? baseTimeout : stepped
+        if attempt > 0, let previousConnectMs, previousConnectMs > 0 {
+            let recentFloor = min(maximumConnectTimeout, Double(previousConnectMs) / 1000 + 2)
+            timeout = max(timeout, recentFloor)
         }
         return SessionRetryPlan(
-            connectTimeout: max(baseTimeout, historyTimeout),
+            connectTimeout: min(maximumConnectTimeout, timeout),
             reconnectDelay: delay,
             band: band
         )
     }
 
     static func initialQuality(serverLatencyMs: Int?) -> SessionQuality {
-        switch SessionLatencyBand.band(for: serverLatencyMs) {
+        switch SessionLatencyBand.band(for: serverLatencyMs ?? neutralLatencyMs) {
         case .low: return .crisp
         case .medium, .unknown: return .balanced
         case .high: return .lowBandwidth
@@ -70,58 +74,29 @@ enum SessionAutoPolicy {
     }
 
     static func recommendedQuality(
-        serverLatencyMs: Int?,
-        downloadBytesPerSecond: Double?,
-        frameGapMs: Int?,
+        current: SessionQuality,
         drawMs: Double?,
-        inputResponseMs: Int?
+        inputResponseMs: Int?,
+        backlog: Bool,
+        conservePower: Bool
     ) -> SessionQuality? {
-        var votes: [SessionQuality] = []
-        if let serverLatencyMs, serverLatencyMs > 0 {
-            votes.append(initialQuality(serverLatencyMs: serverLatencyMs))
+        if conservePower, current != .lowBandwidth {
+            return current == .crisp ? .balanced : .lowBandwidth
         }
-        if let downloadBytesPerSecond {
-            if downloadBytesPerSecond < 80_000 {
-                votes.append(.lowBandwidth)
-            } else if downloadBytesPerSecond < 250_000 {
-                votes.append(.balanced)
-            } else {
-                votes.append(.crisp)
-            }
-        }
-        if let frameGapMs, frameGapMs > 0 {
-            if frameGapMs > 400 {
-                votes.append(.lowBandwidth)
-            } else if frameGapMs > 180 {
-                votes.append(.balanced)
-            } else {
-                votes.append(.crisp)
-            }
-        }
-        if let drawMs {
-            if drawMs > 40 {
-                votes.append(.lowBandwidth)
-            } else if drawMs > 18 {
-                votes.append(.balanced)
-            }
-        }
-        if let inputResponseMs, inputResponseMs > 0 {
-            if inputResponseMs > 350 {
-                votes.append(.lowBandwidth)
-            } else if inputResponseMs > 160 {
-                votes.append(.balanced)
-            }
-        }
-        guard votes.count >= 2 else { return nil }
-        let low = votes.filter { $0 == .lowBandwidth }.count
-        let balanced = votes.filter { $0 == .balanced }.count
-        if low >= 2 || (low >= 1 && balanced >= 1 && votes.count >= 3) {
+        let slowInput = (inputResponseMs ?? 0) > 350
+        let delayedInput = (inputResponseMs ?? 0) > 160
+        let slowDraw = (drawMs ?? 0) > 40
+        let delayedDraw = (drawMs ?? 0) > 18
+        if slowInput || slowDraw || backlog {
             return .lowBandwidth
         }
-        if balanced >= 2 || low >= 1 {
+        if delayedInput || delayedDraw {
             return .balanced
         }
-        return .crisp
+        if inputResponseMs != nil || drawMs != nil {
+            return .crisp
+        }
+        return nil
     }
 
     static func nextQuality(
@@ -157,13 +132,16 @@ enum SessionAutoPolicy {
         return automaticRetriesUsed < limit
     }
 
-    static func shouldPauseAutomaticChecks(
-        backgrounded: Bool,
-        disconnected: Bool,
-        lowPowerMode: Bool,
-        thermalSeriousOrWorse: Bool
-    ) -> Bool {
-        backgrounded || disconnected || lowPowerMode || thermalSeriousOrWorse
+    static func shouldPauseAutomaticChecks(backgrounded: Bool, disconnected: Bool) -> Bool {
+        backgrounded || disconnected
+    }
+
+    static func evaluationInterval(lowPowerMode: Bool, thermalSeriousOrWorse: Bool) -> TimeInterval {
+        (lowPowerMode || thermalSeriousOrWorse) ? constrainedEvaluationInterval : evaluationInterval
+    }
+
+    static func shouldCollectLinkSamples(autoMode: Bool, paused: Bool, sessionReady: Bool) -> Bool {
+        autoMode && !paused && sessionReady
     }
 
     private static func rank(_ quality: SessionQuality) -> Int {
@@ -188,50 +166,87 @@ enum SessionAutoPolicy {
 }
 
 enum MachineConnectHistory {
-    static let defaultsKey = "session.connectHistoryMs"
+    static let defaultsKey = "session.connectHistoryRecent"
+    static let recentLimit = 3
+    static let recentWindow: TimeInterval = 6 * 60 * 60
 
-    static func previousConnectMs(for machineID: String, defaults: UserDefaults = .standard) -> Int? {
-        let stored = defaults.dictionary(forKey: defaultsKey) as? [String: Int]
-        return stored?[machineID]
+    static func previousConnectMs(for machineID: String, now: Date = Date(), defaults: UserDefaults = .standard) -> Int? {
+        let samples = recentSamples(for: machineID, now: now, defaults: defaults)
+        guard !samples.isEmpty else { return nil }
+        let sorted = samples.map(\.ms).sorted()
+        return sorted[sorted.count / 2]
     }
 
-    static func record(machineID: String, connectMs: Int, defaults: UserDefaults = .standard) {
-        guard connectMs > 0 else { return }
-        var stored = defaults.dictionary(forKey: defaultsKey) as? [String: Int] ?? [:]
-        let previous = stored[machineID] ?? 0
-        stored[machineID] = max(previous, connectMs)
-        defaults.set(stored, forKey: defaultsKey)
+    @discardableResult
+    static func record(
+        machineID: String,
+        connectMs: Int,
+        now: Date = Date(),
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        guard connectMs > 0 else { return false }
+        var stored = load(defaults)
+        var samples = recentSamples(for: machineID, now: now, defaults: defaults)
+        if samples.last?.ms == connectMs {
+            return false
+        }
+        samples.append(Sample(ms: connectMs, at: now.timeIntervalSince1970))
+        if samples.count > recentLimit {
+            samples.removeFirst(samples.count - recentLimit)
+        }
+        stored[machineID] = samples.map { ["ms": $0.ms, "at": Int($0.at)] }
+        if let data = try? JSONEncoder().encode(stored) {
+            defaults.set(data, forKey: defaultsKey)
+        }
+        return true
+    }
+
+    private struct Sample {
+        var ms: Int
+        var at: TimeInterval
+    }
+
+    private static func load(_ defaults: UserDefaults) -> [String: [[String: Int]]] {
+        guard let data = defaults.data(forKey: defaultsKey),
+              let stored = try? JSONDecoder().decode([String: [[String: Int]]].self, from: data) else {
+            return [:]
+        }
+        return stored
+    }
+
+    private static func recentSamples(for machineID: String, now: Date, defaults: UserDefaults) -> [Sample] {
+        let raw = load(defaults)[machineID] ?? []
+        let cutoff = now.timeIntervalSince1970 - recentWindow
+        return raw.compactMap { item in
+            guard let ms = item["ms"], let at = item["at"], TimeInterval(at) >= cutoff else { return nil }
+            return Sample(ms: ms, at: TimeInterval(at))
+        }
     }
 }
 
 struct SessionLinkCounters: Equatable {
-    var bytesIn = 0
     var frames = 0
-    var maxFrameGapMs = 0
     var drawMilliseconds = 0.0
     var inputResponseMs = 0
-    var windowStartedAt = Date()
+    var pendingFrames = 0
     var evaluations = 0
     var packetsNoted = 0
 
     mutating func notePacket(bytes: Int) {
         packetsNoted += 1
-        bytesIn += max(bytes, 0)
+        _ = bytes
     }
 
-    mutating func noteFrame(gapMs: Int, drawMs: Double, inputResponseMs: Int?) {
+    mutating func noteFrame(drawMs: Double, inputResponseMs: Int?) {
         frames += 1
-        maxFrameGapMs = max(maxFrameGapMs, gapMs)
         drawMilliseconds += max(drawMs, 0)
         if let inputResponseMs, inputResponseMs > 0 {
             self.inputResponseMs = inputResponseMs
         }
     }
 
-    func downloadBytesPerSecond(now: Date = Date()) -> Double? {
-        let elapsed = now.timeIntervalSince(windowStartedAt)
-        guard elapsed >= 1, bytesIn > 0 else { return nil }
-        return Double(bytesIn) / elapsed
+    mutating func noteBacklog() {
+        pendingFrames += 1
     }
 
     func averageDrawMs() -> Double? {
@@ -239,11 +254,12 @@ struct SessionLinkCounters: Equatable {
         return drawMilliseconds / Double(frames)
     }
 
-    mutating func resetWindow(now: Date = Date()) {
-        bytesIn = 0
+    var hasBacklog: Bool { pendingFrames >= 3 }
+
+    mutating func resetWindow() {
         frames = 0
-        maxFrameGapMs = 0
         drawMilliseconds = 0
-        windowStartedAt = now
+        inputResponseMs = 0
+        pendingFrames = 0
     }
 }

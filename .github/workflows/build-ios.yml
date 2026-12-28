@@ -12,6 +12,10 @@ name: Build iOS IPA
 permissions:
   contents: write
 
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: xcode-27

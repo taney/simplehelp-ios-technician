@@ -31,8 +31,8 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 - **Auto Connection Mode** — Auto is the default. It measures server latency once, then uses existing session traffic to choose Crisp, Balanced, or Low-Bandwidth. A manual choice stays until you return to Auto.
 - **Supported Grab Settings Only** — Auto changes `SCREEN_GRAB` compression, color depth, filter, and suggested delay, plus the local publish interval. It does not change the remote display resolution. The grab area stays at the selected monitor's logical size.
-- **Adaptive Retries** — A failed connection can retry automatically, up to two times, after closing the old socket. Low server latency shortens the reconnect delay. A machine that previously took about 20 seconds to answer still gets a longer wait, up to 60 seconds.
-- **Low Overhead Monitoring** — Auto does not run a repeating ping timer during a normal session. It reuses handshake timing, one optional WebSocket ping, and passive counters, and it pauses when the app is backgrounded, in Low Power Mode, or thermally constrained.
+- **Adaptive Retries** — The first `connectTo` wait follows measured WebSocket ping latency: 10 seconds under 50 ms, 15 seconds from 50 to 150 ms, and 25 seconds above 150 ms. Later retries get more time, up to 60 seconds. If the ping is unavailable, the app uses a neutral 15-second wait instead of treating the handshake duration as latency.
+- **Low Overhead Monitoring** — Auto sends one bounded WebSocket ping before `connectTo`, then uses draw time, input response, and backlog. Idle desktops and low traffic do not lower quality. Low Power Mode and a hot device check less often and can still lower quality.
 
 ## Highlights in `v2.1.13`
 
@@ -167,8 +167,8 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 
 ### If a connection stalls
 
-1. Leave the session open. A slow machine may take about 20 seconds to answer. After 60 seconds without a `connectTo` reply, or 45 seconds after that reply without remote-desktop setup, the app stops waiting and closes the stalled socket.
-2. Read the timeout message, then tap **Reconnect**.
+1. Leave the session open. The first wait follows measured server latency, from 10 to 25 seconds, or 15 seconds if the ping is unavailable. A later automatic retry can wait up to 60 seconds. Remote approval, machine updates, and password entry keep their longer waits.
+2. If the automatic retries finish without a connection, read the timeout message and tap **Reconnect**.
 3. Copy diagnostic logs from Settings or the session menu if you need to inspect the timeout. Logs omit credentials and record the connect wait in milliseconds.
 
 ### Local Signing (Optional)
@@ -250,8 +250,9 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ### v2.1.14 (build 115+)
 - Auto is the default connection mode and can be overridden with Crisp, Balanced, or Low-Bandwidth.
 - Auto uses one latency measurement and passive session counters. It changes supported `SCREEN_GRAB` settings and local publish pacing, not remote resolution.
-- Failed connections retry automatically a limited number of times. Slow machines keep a longer wait based on their previous connect time.
-- Automatic checks pause in the background, in Low Power Mode, and when the device is hot.
+- The first connection wait follows one WebSocket ping. Later retries get more time, up to 60 seconds.
+- Quality drops only on slow input response, slow drawing, or backlog, and it can recover when those measurements improve.
+- Low Power Mode and a hot device check less often and can still lower quality. Ending a session cancels a pending retry.
 
 ### v2.1.13 (build 113+)
 - `connectTo` waits up to 60 seconds so a slow remote machine can answer after about 20 seconds.
