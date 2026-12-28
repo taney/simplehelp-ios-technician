@@ -16,6 +16,19 @@ final class SessionAutoPolicyTests: XCTestCase {
         XCTAssertEqual(high.reconnectDelay, 2)
     }
 
+    func testFirstAttemptUsesSlowMachineHistoryInsteadOfAFastPing() {
+        let plan = SessionAutoPolicy.retryPlan(serverLatencyMs: 58, previousConnectMs: 20_000, attempt: 0)
+        XCTAssertGreaterThanOrEqual(plan.connectTimeout, 40)
+        XCTAssertLessThanOrEqual(plan.connectTimeout, 60)
+        XCTAssertEqual(plan.reconnectDelay, 1)
+    }
+
+    func testOneHighPingStartsBalancedInsteadOfLowBandwidth() {
+        XCTAssertEqual(SessionAutoPolicy.initialQuality(serverLatencyMs: 158), .balanced)
+        XCTAssertEqual(SessionAutoPolicy.initialQuality(serverLatencyMs: 220), .balanced)
+        XCTAssertEqual(SessionAutoPolicy.initialQuality(serverLatencyMs: 30), .crisp)
+    }
+
     func testMissingPingUsesNeutralFallbackInsteadOfAPoorConnection() {
         let plan = SessionAutoPolicy.retryPlan(serverLatencyMs: nil, previousConnectMs: nil, attempt: 0)
         XCTAssertEqual(plan.band, .medium)

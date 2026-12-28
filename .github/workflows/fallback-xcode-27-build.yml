@@ -201,11 +201,11 @@ jobs:
           import os
           path = Path("project.yml")
           text = path.read_text()
-          if 'MARKETING_VERSION: "2.1.15"' not in text:
-              raise SystemExit("MARKETING_VERSION is not 2.1.15")
+          if 'MARKETING_VERSION: "2.1.16"' not in text:
+              raise SystemExit("MARKETING_VERSION is not 2.1.16")
           import re
           run_number = int(os.environ["GITHUB_RUN_NUMBER"])
-          build = str(max(run_number, 118))
+          build = str(max(run_number, 119))
           updated, count = re.subn(
               r'CURRENT_PROJECT_VERSION: "[^"]+"',
               f'CURRENT_PROJECT_VERSION: "{build}"',
@@ -269,8 +269,8 @@ jobs:
           fi
           VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "${APP_PATH}/Info.plist")"
           BUILD="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "${APP_PATH}/Info.plist")"
-          if [ "${VERSION}" != "2.1.15" ]; then
-            echo "Expected marketing version 2.1.15, got ${VERSION}"
+          if [ "${VERSION}" != "2.1.16" ]; then
+            echo "Expected marketing version 2.1.16, got ${VERSION}"
             exit 1
           fi
           IPA_NAME="SimpleHelpTech-v${VERSION}-b${BUILD}-unsigned.ipa"

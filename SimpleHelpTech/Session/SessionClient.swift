@@ -9,6 +9,11 @@ enum SessionInputMode: String, CaseIterable, Identifiable {
     var title: String { self == .trackpad ? "Trackpad" : "Touch" }
 }
 
+private enum PendingScreenFrame {
+    case binary(Data)
+    case jsonTile(JSONValue)
+}
+
 @MainActor
 final class SessionClient: ObservableObject, WebTechSocketDelegate {
     let launch: SessionLaunch
@@ -32,6 +37,25 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private let setupTimeout: TimeInterval
     private let automaticRetryLimit: Int
     private let usesAdaptiveConnectTimeout: Bool
+    private let connectWaitCeiling: TimeInterval
+    private let firstFrameTimeout: TimeInterval
+    private var firstFrameWatchdogTask: Task<Void, Never>?
+    private var firstFrameRetriesUsed = 0
+    private var tilesDrawnSinceConnect = 0
+    private var pendingEarlyFrames: [PendingScreenFrame] = []
+    private var earlyFramesDropped = 0
+    private var binaryFramesReceived = 0
+    private var lastConnectInboundAt: Date?
+    private var connectPaused = false
+    private var retryPending = false
+    private var connectTimeoutStartedAt: Date?
+    private var connectTimeoutDuration: TimeInterval = 0
+    private var setupWatchdogStartedAt: Date?
+    private var setupWatchdogDuration: TimeInterval = 0
+    private var firstFrameWatchdogStartedAt: Date?
+    private var pausedConnectRemaining: TimeInterval?
+    private var pausedSetupRemaining: TimeInterval?
+    private var pausedFirstFrameRemaining: TimeInterval?
     private var connectToSentAt: Date?
     private var handshakeStartedAt: Date?
     private var serverLatencyMs: Int?
@@ -132,7 +156,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         transportFactory: @escaping (URLRequest) -> WebSocketTransporting = { URLSessionWebSocketTransport(request: $0) },
         connectToTimeout: TimeInterval = SessionConnectPolicy.connectToTimeout,
         setupTimeout: TimeInterval = SessionConnectPolicy.setupTimeout,
-        automaticRetryLimit: Int = SessionAutoPolicy.automaticRetryLimit
+        automaticRetryLimit: Int = SessionAutoPolicy.automaticRetryLimit,
+        connectWaitCeiling: TimeInterval? = nil,
+        firstFrameTimeout: TimeInterval = SessionConnectPolicy.firstFrameWait
     ) {
         self.launch = launch
         self.settings = settings
@@ -144,6 +170,11 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         self.setupTimeout = setupTimeout
         self.automaticRetryLimit = automaticRetryLimit
         self.usesAdaptiveConnectTimeout = connectToTimeout == SessionConnectPolicy.connectToTimeout
+        self.connectWaitCeiling = connectWaitCeiling
+            ?? (connectToTimeout == SessionConnectPolicy.connectToTimeout
+                ? SessionAutoPolicy.maximumConnectTimeout
+                : connectToTimeout)
+        self.firstFrameTimeout = firstFrameTimeout
         self.machineTitle = launch.title
         self.osName = launch.osHint
         self.rememberedMachinePassword = keychain.readMachinePassword(machineID: launch.targetID) ?? ""
@@ -222,6 +253,17 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         handshakeStartedAt = Date()
         serverLatencyMs = nil
         didSendInitialPing = false
+        firstFrameRetriesUsed = 0
+        tilesDrawnSinceConnect = 0
+        pendingEarlyFrames.removeAll()
+        earlyFramesDropped = 0
+        binaryFramesReceived = 0
+        lastConnectInboundAt = nil
+        retryPending = false
+        pausedConnectRemaining = nil
+        pausedSetupRemaining = nil
+        pausedFirstFrameRemaining = nil
+        cancelFirstFrameWatchdog()
         linkCounters = SessionLinkCounters()
         pendingAutoQuality = nil
         pendingAutoQualityCount = 0
@@ -258,12 +300,20 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         note("Session token source=\(token.source) length=\(token.token?.count ?? 0)")
         socket.connect(sessionToken: token.token, tokenSource: token.source)
         activeConnectTimeout = usesAdaptiveConnectTimeout
-            ? SessionAutoPolicy.retryPlan(serverLatencyMs: nil, previousConnectMs: nil, attempt: automaticRetriesUsed).connectTimeout
+            ? SessionAutoPolicy.retryPlan(
+                serverLatencyMs: nil,
+                previousConnectMs: MachineConnectHistory.previousConnectMs(for: launch.targetID),
+                attempt: automaticRetriesUsed
+            ).connectTimeout
             : connectToTimeout
         startSetupWatchdog(
             generation: connectGeneration,
             timeout: activeConnectTimeout + setupTimeout
         )
+        if connectPaused {
+            connectPaused = false
+            pauseConnectWork()
+        }
     }
 
     func reconnectFromUser() {
@@ -276,6 +326,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     func disconnect() {
         DiagnosticsLog.shared.log("session", "Disconnecting session target=\(launch.targetID) userEnded=\(userEnded)")
         cancelConnectTimeouts()
+        cancelFirstFrameWatchdog()
         socket?.delegate = nil
         socket?.close()
         socket = nil
@@ -356,6 +407,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     private func sendMonitorSwitch(generation: Int) async {
         guard let display = selectedDisplay else { return }
+        DiagnosticsLog.shared.log(
+            "screen",
+            "Sending screen grab, continuous send, and full frame",
+            severity: .info,
+            details: "quality=\(effectiveQuality.title) comp=\(effectiveQuality.compression) depth=\(effectiveQuality.colorDepth) delay=\(effectiveQuality.suggestedDelay) grab=\(display.logicalBounds.width)x\(display.logicalBounds.height)"
+        )
         for payload in DisplayGeometry.monitorSwitchPayloads(for: display, quality: effectiveQuality) {
             guard generation == monitorSwitchGeneration else { return }
             try? await sendSession(subplane: 1, payload: payload)
@@ -381,6 +438,11 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     func setAutomaticChecksPaused(_ paused: Bool) {
         automaticChecksPaused = paused
+        if paused {
+            pauseConnectWork()
+        } else {
+            resumeConnectWork()
+        }
     }
 
     var qualityPillTitle: String {
@@ -821,6 +883,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     func endSession() {
         userEnded = true
+        retryPending = false
         retryTask?.cancel()
         retryTask = nil
         automaticRetriesUsed = automaticRetryLimit
@@ -833,6 +896,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     func closeByUser() {
         userEnded = true
+        retryPending = false
         retryTask?.cancel()
         retryTask = nil
         automaticRetriesUsed = automaticRetryLimit
@@ -931,21 +995,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         conv += 1
         return try await withCheckedThrowingContinuation { continuation in
             pending[current] = continuation
-            connectToTimeoutTask?.cancel()
-            connectToTimeoutTask = Task { [weak self] in
-                let nanoseconds = UInt64(max(timeout, 0.05) * 1_000_000_000)
-                try? await Task.sleep(nanoseconds: nanoseconds)
-                guard let self, !Task.isCancelled else { return }
-                if let pendingContinuation = self.pending.removeValue(forKey: current) {
-                    let elapsed = self.connectToSentAt.map { SessionConnectPolicy.elapsedMilliseconds(since: $0) } ?? 0
-                    DiagnosticsLog.shared.warning(
-                        "session",
-                        "Timed out waiting for transaction response",
-                        details: "conv=\(current) timeout=\(timeout)s elapsedMs=\(elapsed)"
-                    )
-                    pendingContinuation.resume(throwing: AuthError.transport("Connection timed out."))
-                }
-            }
+            startConnectTimeout(conv: current, timeout: timeout)
             Task {
                 do {
                     try await socket.sendJSON(PlaneMultiplexer.wrapTransaction(conv: current, request: request))
@@ -960,6 +1010,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func handleJSON(_ value: JSONValue) {
+        noteConnectInbound()
         if !isSessionReady {
             DiagnosticsLog.shared.log(
                 "session",
@@ -1074,26 +1125,64 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     private func extendConnectTimeout(_ timeout: TimeInterval) {
         guard let current = pending.keys.sorted().first else { return }
+        startConnectTimeout(conv: current, timeout: timeout)
+    }
+
+    private func startConnectTimeout(conv current: Int, timeout: TimeInterval) {
         connectToTimeoutTask?.cancel()
+        connectTimeoutStartedAt = Date()
+        connectTimeoutDuration = timeout
         connectToTimeoutTask = Task { [weak self] in
             let nanoseconds = UInt64(max(timeout, 0.05) * 1_000_000_000)
             try? await Task.sleep(nanoseconds: nanoseconds)
             guard let self, !Task.isCancelled else { return }
-            if let pendingContinuation = self.pending.removeValue(forKey: current) {
-                let elapsed = self.connectToSentAt.map { SessionConnectPolicy.elapsedMilliseconds(since: $0) } ?? 0
-                DiagnosticsLog.shared.warning(
-                    "session",
-                    "Timed out waiting for transaction response",
-                    details: "conv=\(current) timeout=\(timeout)s elapsedMs=\(elapsed) waitingForRemoteAccept=\(self.waitingForRemoteAccept)"
-                )
-                pendingContinuation.resume(throwing: AuthError.transport("Connection timed out."))
-            }
+            self.handleConnectTimeout(conv: current, timeout: timeout)
         }
+    }
+
+    private func handleConnectTimeout(conv current: Int, timeout: TimeInterval) {
+        guard pending[current] != nil else { return }
+        let elapsed = connectToSentAt.map { Date().timeIntervalSince($0) } ?? timeout
+        let inboundAge = lastConnectInboundAt.map { Date().timeIntervalSince($0) }
+        if !waitingForRemoteAccept,
+           SessionConnectPolicy.shouldExtendConnectWait(
+            socketAlive: socket != nil,
+            secondsSinceLastInbound: inboundAge,
+            elapsed: elapsed,
+            ceiling: connectWaitCeiling
+           ) {
+            let extra = SessionConnectPolicy.extendedConnectWait(elapsed: elapsed, ceiling: connectWaitCeiling)
+            status = SessionConnectPolicy.stillWaitingForMachineStatus
+            note("Connect wait extended elapsedMs=\(Int(elapsed * 1000)) extraMs=\(Int(extra * 1000))")
+            DiagnosticsLog.shared.log(
+                "session",
+                "Extended connect wait because the socket is still receiving",
+                severity: .info,
+                details: "conv=\(current) elapsedMs=\(Int(elapsed * 1000)) extraMs=\(Int(extra * 1000))"
+            )
+            startConnectTimeout(conv: current, timeout: extra)
+            return
+        }
+        if let pendingContinuation = pending.removeValue(forKey: current) {
+            DiagnosticsLog.shared.warning(
+                "session",
+                "Timed out waiting for transaction response",
+                details: "conv=\(current) timeout=\(timeout)s elapsedMs=\(Int(elapsed * 1000)) waitingForRemoteAccept=\(waitingForRemoteAccept)"
+            )
+            pendingContinuation.resume(throwing: AuthError.transport("Connection timed out."))
+        }
+    }
+
+    private func noteConnectInbound() {
+        guard connectToSentAt != nil, !isSessionReady else { return }
+        lastConnectInboundAt = Date()
     }
 
     private func startSetupWatchdog(generation: Int, timeout: TimeInterval? = nil) {
         setupTimeoutTask?.cancel()
         let limit = timeout ?? setupTimeout
+        setupWatchdogStartedAt = Date()
+        setupWatchdogDuration = limit
         setupTimeoutTask = Task { [weak self] in
             let nanoseconds = UInt64(max(limit, 0.05) * 1_000_000_000)
             try? await Task.sleep(nanoseconds: nanoseconds)
@@ -1113,6 +1202,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         connectToTimeoutTask = nil
         setupTimeoutTask?.cancel()
         setupTimeoutTask = nil
+        connectTimeoutStartedAt = nil
+        setupWatchdogStartedAt = nil
     }
 
     private func abandonPendingConnectTransactions() {
@@ -1147,13 +1238,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             ).reconnectDelay
             status = "Retrying connection…"
             note("Automatic retry \(automaticRetriesUsed) of \(automaticRetryLimit) delayMs=\(Int(delay * 1000))")
-            let generation = connectGeneration
-            retryTask?.cancel()
-            retryTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(delay))
-                guard let self, !Task.isCancelled, generation == self.connectGeneration, !self.userEnded else { return }
-                self.connect()
-            }
+            scheduleRetry(after: delay)
             return
         }
         connectionFailed = true
@@ -1244,9 +1329,18 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         waitingForRemoteAccept = false
         abandonPendingConnectTransactions()
         cancelConnectTimeouts()
-        status = "Connected"
+        status = tilesDrawnSinceConnect > 0 ? "Connected" : SessionConnectPolicy.waitingForScreenStatus
         note("Session setup complete after SOCKET_PASSWORDOK; requesting screen")
+        DiagnosticsLog.shared.log(
+            "screen",
+            "Sending continuous screen send",
+            severity: .info,
+            details: "quality=\(effectiveQuality.title) comp=\(effectiveQuality.compression)"
+        )
         try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenContinuous, "continuousSend": true])
+        if selectedDisplay != nil, tilesDrawnSinceConnect == 0 {
+            startFirstFrameWatchdog()
+        }
         releaseModifiers()
         startTerminalIfNeeded()
         await sendAsync(command: ["type": SHMsg.commandGetMachineInfo]) { [weak self] response in
@@ -1276,6 +1370,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
                 publishFramebuffer(force: true)
                 let generation = monitorSwitchGeneration
                 Task { await sendMonitorSwitch(generation: generation) }
+                replayEarlyFrames()
+                if tilesDrawnSinceConnect == 0 {
+                    startFirstFrameWatchdog()
+                }
             }
         case SHMsg.screenPacketAsPNG:
             drawJSONTile(payload)
@@ -1291,15 +1389,36 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func handleBinary(_ data: Data) {
+        noteConnectInbound()
+        binaryFramesReceived += 1
+        if binaryFramesReceived == 1 || binaryFramesReceived % 25 == 0 {
+            DiagnosticsLog.shared.log(
+                "screen",
+                "Binary frame received",
+                severity: .info,
+                details: "count=\(binaryFramesReceived) bytes=\(data.count) displayReady=\(selectedDisplay != nil)"
+            )
+        }
         let started = Date()
         let gapMs = lastFrameArrival == .distantPast ? 0 : Int(started.timeIntervalSince(lastFrameArrival) * 1000)
         lastFrameArrival = started
+        guard selectedDisplay != nil else {
+            bufferEarlyFrame(.binary(data))
+            return
+        }
+        drawBinaryFrame(data, started: started, gapMs: gapMs)
+    }
+
+    private func drawBinaryFrame(_ data: Data, started: Date, gapMs: Int) {
         do {
             let frame = try SHWBDecoder.decode(data)
             if shouldCollectLinkSamples {
                 linkCounters.notePacket(bytes: data.count)
             }
-            guard let display = selectedDisplay else { return }
+            guard let display = selectedDisplay else {
+                bufferEarlyFrame(.binary(data))
+                return
+            }
             for tile in frame.tiles {
                 let scale = DisplayGeometry.scaleFactor(forTileX: tile.x, y: tile.y, displays: displays, fallback: display)
                 let drawn = framebuffer.draw(tile: tile, display: display, scaleFactor: scale)
@@ -1308,6 +1427,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
                     DiagnosticsLog.shared.noteTileDrawn()
                     tilesDrawnSinceSwitch += 1
                     tilesSincePerfLog += 1
+                    noteFirstTileDrawn()
                 }
             }
             let drawMs = Date().timeIntervalSince(started) * 1000
@@ -1322,12 +1442,15 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             notePerformance(frameGapMs: gapMs)
             evaluateAutoQualityIfNeeded()
         } catch {
-            DiagnosticsLog.shared.error("shwb", String(describing: error))
+            DiagnosticsLog.shared.error("shwb", "Tile decode failed: \(error)")
         }
     }
 
     private func drawJSONTile(_ payload: JSONValue) {
-        guard let display = selectedDisplay else { return }
+        guard let display = selectedDisplay else {
+            bufferEarlyFrame(.jsonTile(payload))
+            return
+        }
         let x = payload["x"].int ?? 0
         let y = payload["y"].int ?? 0
         var png = Data()
@@ -1336,13 +1459,17 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         } else if let encoded = payload["pngBytes"].string, let decoded = Data(base64Encoded: encoded) {
             png = decoded
         }
-        guard !png.isEmpty else { return }
+        guard !png.isEmpty else {
+            DiagnosticsLog.shared.warning("tile", "JSON tile decode failed", details: "x=\(x) y=\(y)")
+            return
+        }
         let scale = DisplayGeometry.scaleFactor(forTileX: x, y: y, displays: displays, fallback: display)
         let drawn = framebuffer.draw(tile: ScreenTile(type: SHMsg.screenPacketAsPNG, x: x, y: y, pngData: png), display: display, scaleFactor: scale)
         noteTile(x: x, y: y, drawn: drawn, display: display, source: "json")
         if drawn {
             DiagnosticsLog.shared.noteTileDrawn()
             tilesDrawnSinceSwitch += 1
+            noteFirstTileDrawn()
         }
     }
 
@@ -1735,5 +1862,157 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             progressLog.removeFirst(progressLog.count - 40)
         }
         DiagnosticsLog.shared.log("session", message)
+    }
+
+    private func scheduleRetry(after delay: TimeInterval) {
+        let generation = connectGeneration
+        retryTask?.cancel()
+        retryPending = true
+        guard !connectPaused else {
+            note("Automatic retry paused while the app is in the background")
+            return
+        }
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled, generation == self.connectGeneration, !self.userEnded, !self.connectPaused else { return }
+            self.retryPending = false
+            self.retryTask = nil
+            self.connect()
+        }
+    }
+
+    private func pauseConnectWork() {
+        guard !connectPaused else { return }
+        connectPaused = true
+        if retryPending || retryTask != nil {
+            retryPending = true
+            retryTask?.cancel()
+            retryTask = nil
+        }
+        if let started = connectTimeoutStartedAt {
+            pausedConnectRemaining = max(0.2, connectTimeoutDuration - Date().timeIntervalSince(started))
+        }
+        if let started = setupWatchdogStartedAt, !setupComplete {
+            pausedSetupRemaining = max(0.2, setupWatchdogDuration - Date().timeIntervalSince(started))
+        }
+        if let started = firstFrameWatchdogStartedAt, tilesDrawnSinceConnect == 0 {
+            pausedFirstFrameRemaining = max(0.2, firstFrameTimeout - Date().timeIntervalSince(started))
+        }
+        connectToTimeoutTask?.cancel()
+        setupTimeoutTask?.cancel()
+        firstFrameWatchdogTask?.cancel()
+        note("Paused connection timers while the app is inactive")
+    }
+
+    private func resumeConnectWork() {
+        guard connectPaused else { return }
+        connectPaused = false
+        note("Resumed connection timers")
+        if retryPending, !userEnded {
+            scheduleRetry(after: 0.05)
+            return
+        }
+        if let remaining = pausedConnectRemaining, let current = pending.keys.sorted().first {
+            pausedConnectRemaining = nil
+            startConnectTimeout(conv: current, timeout: remaining)
+        }
+        if let remaining = pausedSetupRemaining, !setupComplete, !connectionFailed, !userEnded {
+            pausedSetupRemaining = nil
+            startSetupWatchdog(generation: connectGeneration, timeout: remaining)
+        }
+        if let remaining = pausedFirstFrameRemaining, tilesDrawnSinceConnect == 0, selectedDisplay != nil {
+            pausedFirstFrameRemaining = nil
+            startFirstFrameWatchdog(after: remaining)
+        }
+    }
+
+    private func startFirstFrameWatchdog(after delay: TimeInterval? = nil) {
+        guard tilesDrawnSinceConnect == 0, selectedDisplay != nil, !userEnded, !connectionFailed else { return }
+        firstFrameWatchdogTask?.cancel()
+        let wait = delay ?? firstFrameTimeout
+        firstFrameWatchdogStartedAt = Date()
+        let generation = connectGeneration
+        firstFrameWatchdogTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self, !Task.isCancelled else { return }
+            guard generation == self.connectGeneration, !self.userEnded, !self.connectionFailed else { return }
+            guard self.tilesDrawnSinceConnect == 0 else { return }
+            if self.connectPaused { return }
+            if SessionConnectPolicy.shouldRetryFirstFrame(
+                retriesUsed: self.firstFrameRetriesUsed,
+                tilesDrawn: self.tilesDrawnSinceConnect
+            ) {
+                self.firstFrameRetriesUsed += 1
+                self.status = SessionConnectPolicy.requestingScreenAgainStatus
+                self.note("First-frame watchdog retry \(self.firstFrameRetriesUsed)")
+                DiagnosticsLog.shared.warning(
+                    "screen",
+                    "No screen tile drawn; resending grab, continuous send, and full frame",
+                    details: "retry=\(self.firstFrameRetriesUsed) binaryFrames=\(self.binaryFramesReceived)"
+                )
+                let switchGeneration = self.monitorSwitchGeneration
+                await self.sendMonitorSwitch(generation: switchGeneration)
+                self.startFirstFrameWatchdog()
+                return
+            }
+            self.failConnection(
+                SessionConnectPolicy.setupTimedOutStatus,
+                diagnostic: "No screen tile after first-frame retries binaryFrames=\(self.binaryFramesReceived)"
+            )
+        }
+    }
+
+    private func cancelFirstFrameWatchdog() {
+        firstFrameWatchdogTask?.cancel()
+        firstFrameWatchdogTask = nil
+        firstFrameWatchdogStartedAt = nil
+        pausedFirstFrameRemaining = nil
+    }
+
+    private func noteFirstTileDrawn() {
+        tilesDrawnSinceConnect += 1
+        guard tilesDrawnSinceConnect == 1 else { return }
+        cancelFirstFrameWatchdog()
+        if status == SessionConnectPolicy.waitingForScreenStatus
+            || status == SessionConnectPolicy.requestingScreenAgainStatus {
+            status = "Connected"
+        }
+        note("First screen tile drawn")
+    }
+
+    private func bufferEarlyFrame(_ frame: PendingScreenFrame) {
+        if pendingEarlyFrames.count >= SessionConnectPolicy.earlyFrameLimit {
+            pendingEarlyFrames.removeFirst()
+            earlyFramesDropped += 1
+        }
+        pendingEarlyFrames.append(frame)
+        DiagnosticsLog.shared.log(
+            "screen",
+            "Buffered early screen frame",
+            severity: .info,
+            details: "buffered=\(pendingEarlyFrames.count) dropped=\(earlyFramesDropped)"
+        )
+    }
+
+    private func replayEarlyFrames() {
+        let frames = pendingEarlyFrames
+        pendingEarlyFrames.removeAll()
+        guard !frames.isEmpty else { return }
+        note("Replaying \(frames.count) early screen frames dropped=\(earlyFramesDropped)")
+        DiagnosticsLog.shared.log(
+            "screen",
+            "Replaying early screen frames",
+            severity: .info,
+            details: "replayed=\(frames.count) dropped=\(earlyFramesDropped)"
+        )
+        for frame in frames {
+            switch frame {
+            case .binary(let data):
+                drawBinaryFrame(data, started: Date(), gapMs: 0)
+            case .jsonTile(let payload):
+                drawJSONTile(payload)
+            }
+        }
+        publishFramebuffer(force: true)
     }
 }

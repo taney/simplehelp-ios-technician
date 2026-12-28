@@ -120,10 +120,10 @@ final class SessionConnectTimeoutTests: XCTestCase {
         try await waitUntil(timeout: 2) { session.isSessionReady }
         XCTAssertTrue(session.isSessionReady)
         XCTAssertFalse(session.connectionFailed)
-        XCTAssertEqual(session.status, "Connected")
+        XCTAssertEqual(session.status, SessionConnectPolicy.waitingForScreenStatus)
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertFalse(session.connectionFailed)
-        XCTAssertEqual(session.status, "Connected")
+        XCTAssertEqual(session.status, SessionConnectPolicy.waitingForScreenStatus)
         session.disconnect()
     }
 
@@ -147,7 +147,7 @@ final class SessionConnectTimeoutTests: XCTestCase {
         mocks[0].enqueue(.text(#"{"plane":2,"payload":{"plane":0,"payload":{"type":-1412623820}}}"#))
         try await waitUntil(timeout: 2) { session.isSessionReady }
         XCTAssertTrue(session.isSessionReady)
-        XCTAssertEqual(session.status, "Connected")
+        XCTAssertEqual(session.status, SessionConnectPolicy.waitingForScreenStatus)
         session.disconnect()
     }
 
@@ -174,7 +174,7 @@ final class SessionConnectTimeoutTests: XCTestCase {
         try await waitUntil(timeout: 2) { session.isSessionReady }
         XCTAssertTrue(session.isSessionReady)
         XCTAssertFalse(session.connectionFailed)
-        XCTAssertEqual(session.status, "Connected")
+        XCTAssertEqual(session.status, SessionConnectPolicy.waitingForScreenStatus)
         session.disconnect()
     }
 

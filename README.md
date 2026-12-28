@@ -23,9 +23,18 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.15`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.16`**
 
 ---
+
+## Highlights in `v2.1.16`
+
+- **First Screen Retry** — After the remote screen size arrives, the app waits about 3 seconds for the first tile. If none arrives, it resends the screen grab, continuous send, and full-frame request up to two times, then reconnects instead of leaving a black screen.
+- **Early Frames Kept** — Screen tiles that arrive before the display size are buffered and drawn as soon as the display is ready.
+- **Slow Machine History On The First Try** — A machine that recently took about 20 seconds to answer gets a first wait of at least 40 seconds, capped at 60 seconds. A fast server ping no longer cuts that wait to 10 or 15 seconds.
+- **Live Socket Keeps Waiting** — If `connectTo` is still unanswered but the socket is receiving server messages, the wait extends toward 60 seconds instead of dropping the connection.
+- **Background Retry** — Connection and retry timers pause while the app is inactive and resume when it returns to the foreground.
+- **Auto Starts Balanced On One Slow Ping** — A single ping over 150 ms starts Balanced. Low-Bandwidth still requires session samples or a power constraint.
 
 ## Highlights in `v2.1.15`
 
@@ -150,7 +159,7 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ## Download, Sign & Sideload
 
-### Current Test Build: `v2.1.15` (build `118` or higher)
+### Current Test Build: `v2.1.16` (build `119` or higher)
 
 This test version is produced by the [Build iOS IPA](.github/workflows/build-ios.yml) GitHub Actions workflow as an unsigned `.ipa` artifact. A GitHub Release is not published for the test build.
 
@@ -163,22 +172,22 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 
 ### Install on iPhone / iPhone Duo
 
-1. Download the unsigned `SimpleHelpTech-v2.1.15-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
+1. Download the unsigned `SimpleHelpTech-v2.1.16-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
 2. Sign and install using **ArcticSign**, **AltStore**, **SideStore**, **Sideloadly**, or **Apple Configurator**.
-3. Launch the app and confirm the version label reads **v2.1.15** with the matching build number.
+3. Launch the app and confirm the version label reads **v2.1.16** with the matching build number.
 4. Confirm your SimpleHelp server URL and sign in with your technician credentials.
 5. Leave quality on **Auto**, or pick Crisp, Balanced, or Low-Bandwidth. If a remote session stays on **Connecting** and the machine never answers, wait for the timeout and automatic retry, then tap **Reconnect** if needed.
 
 ### If a connection stalls
 
-1. Leave the session open. The first wait follows measured server latency, from 10 to 25 seconds, or 15 seconds if the ping is unavailable. A later automatic retry can wait up to 60 seconds. Remote approval, machine updates, and password entry keep their longer waits.
+1. Leave the session open. The first wait follows measured server latency, from 10 to 25 seconds, or 15 seconds if the ping is unavailable. A machine with a recent slow connection waits at least 40 seconds, and an active socket can extend the wait toward 60 seconds. Remote approval, machine updates, and password entry keep their longer waits. If the screen size arrives but no tile draws, the app resends the screen request and then reconnects.
 2. If the automatic retries finish without a connection, read the timeout message and tap **Reconnect**.
 3. Copy diagnostic logs from Settings or the session menu if you need to inspect the timeout. Logs omit credentials and record the connect wait in milliseconds.
 
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.15-b118-unsigned.ipa
+unzip SimpleHelpTech-v2.1.16-b119-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -250,6 +259,14 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.16 (build 119+)
+- A missing first screen tile triggers a resend, then a clean reconnect, instead of a silent black screen.
+- Tiles that arrive before the screen size are buffered and replayed.
+- Recent slow connect history raises the first wait, with a 40-second floor and a 60-second cap.
+- An active socket that is still receiving messages extends the connect wait toward 60 seconds.
+- Backgrounding pauses connect and retry timers; foregrounding resumes them.
+- One ping over 150 ms no longer starts Low-Bandwidth by itself.
 
 ### v2.1.15 (build 118+)
 - The session statistics pill colors latency and frame rate independently.

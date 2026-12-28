@@ -6,6 +6,13 @@ enum SessionConnectPolicy {
     static let connectToTimeout: TimeInterval = 60
     static let setupTimeout: TimeInterval = 45
     static let remoteAcceptTimeout: TimeInterval = 90
+    static let firstFrameWait: TimeInterval = 2.8
+    static let firstFrameRetryLimit = 2
+    static let earlyFrameLimit = 48
+    static let connectActivityWindow: TimeInterval = 8
+    static let waitingForScreenStatus = "Waiting for the remote screen…"
+    static let requestingScreenAgainStatus = "Requesting the remote screen again…"
+    static let stillWaitingForMachineStatus = "Still waiting for the remote machine…"
 
     static let timedOutStatus =
         "Connection timed out. The remote machine did not respond. Tap Reconnect."
@@ -14,6 +21,26 @@ enum SessionConnectPolicy {
 
     static func timeout(forTestingConnectTo connectTo: TimeInterval?, setup: TimeInterval?) -> (connectTo: TimeInterval, setup: TimeInterval) {
         (connectTo ?? connectToTimeout, setup ?? setupTimeout)
+    }
+
+    static func shouldExtendConnectWait(
+        socketAlive: Bool,
+        secondsSinceLastInbound: TimeInterval?,
+        elapsed: TimeInterval,
+        ceiling: TimeInterval,
+        activityWindow: TimeInterval = connectActivityWindow
+    ) -> Bool {
+        guard socketAlive, elapsed + 0.05 < ceiling else { return false }
+        guard let secondsSinceLastInbound, secondsSinceLastInbound <= activityWindow else { return false }
+        return true
+    }
+
+    static func extendedConnectWait(elapsed: TimeInterval, ceiling: TimeInterval) -> TimeInterval {
+        max(0.2, ceiling - elapsed)
+    }
+
+    static func shouldRetryFirstFrame(retriesUsed: Int, tilesDrawn: Int, limit: Int = firstFrameRetryLimit) -> Bool {
+        tilesDrawn == 0 && retriesUsed < limit
     }
 
     static func elapsedMilliseconds(since start: Date, now: Date = Date()) -> Int {

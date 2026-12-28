@@ -30,6 +30,9 @@ enum SessionAutoPolicy {
     static let maximumConnectTimeout: TimeInterval = 60
     static let pingTimeout: TimeInterval = 0.35
     static let neutralLatencyMs = 100
+    static let historySafetyMargin: TimeInterval = 15
+    static let slowMachineFloor: TimeInterval = 40
+    static let slowMachineConnectMs = 10_000
 
     static func retryPlan(
         serverLatencyMs: Int?,
@@ -54,9 +57,12 @@ enum SessionAutoPolicy {
 
         let stepped = min(maximumConnectTimeout, baseTimeout + Double(max(attempt, 0)) * 20)
         var timeout = attempt <= 0 ? baseTimeout : stepped
-        if attempt > 0, let previousConnectMs, previousConnectMs > 0 {
-            let recentFloor = min(maximumConnectTimeout, Double(previousConnectMs) / 1000 + 2)
-            timeout = max(timeout, recentFloor)
+        if let previousConnectMs, previousConnectMs > 0 {
+            let historyTimeout = Double(previousConnectMs) / 1000 + historySafetyMargin
+            timeout = max(timeout, historyTimeout)
+            if previousConnectMs >= slowMachineConnectMs {
+                timeout = max(timeout, slowMachineFloor)
+            }
         }
         return SessionRetryPlan(
             connectTimeout: min(maximumConnectTimeout, timeout),
@@ -65,11 +71,11 @@ enum SessionAutoPolicy {
         )
     }
 
+    /// One ping can choose Crisp or Balanced. Low-Bandwidth waits for session samples.
     static func initialQuality(serverLatencyMs: Int?) -> SessionQuality {
         switch SessionLatencyBand.band(for: serverLatencyMs ?? neutralLatencyMs) {
         case .low: return .crisp
-        case .medium, .unknown: return .balanced
-        case .high: return .lowBandwidth
+        case .medium, .unknown, .high: return .balanced
         }
     }
 
