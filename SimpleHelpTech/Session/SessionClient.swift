@@ -405,7 +405,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
     }
 
-    private func sendMonitorSwitch(generation: Int) async {
+    private func sendMonitorSwitch(generation: Int, stopAfterFirstTile: Bool = false) async {
         guard let display = selectedDisplay else { return }
         DiagnosticsLog.shared.log(
             "screen",
@@ -415,6 +415,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         )
         for payload in DisplayGeometry.monitorSwitchPayloads(for: display, quality: effectiveQuality) {
             guard generation == monitorSwitchGeneration else { return }
+            if stopAfterFirstTile, tilesDrawnSinceConnect > 0 { return }
             try? await sendSession(subplane: 1, payload: payload)
         }
     }
@@ -1369,7 +1370,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
                 framebuffer.resize(width: display.logicalBounds.width, height: display.logicalBounds.height)
                 publishFramebuffer(force: true)
                 let generation = monitorSwitchGeneration
-                Task { await sendMonitorSwitch(generation: generation) }
+                Task { await sendMonitorSwitch(generation: generation, stopAfterFirstTile: true) }
                 replayEarlyFrames()
                 if tilesDrawnSinceConnect == 0 {
                     startFirstFrameWatchdog()
@@ -1951,7 +1952,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
                     details: "retry=\(self.firstFrameRetriesUsed) binaryFrames=\(self.binaryFramesReceived)"
                 )
                 let switchGeneration = self.monitorSwitchGeneration
-                await self.sendMonitorSwitch(generation: switchGeneration)
+                await self.sendMonitorSwitch(generation: switchGeneration, stopAfterFirstTile: true)
+                guard self.tilesDrawnSinceConnect == 0, !Task.isCancelled else { return }
                 self.startFirstFrameWatchdog()
                 return
             }

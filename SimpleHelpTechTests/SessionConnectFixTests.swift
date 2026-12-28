@@ -55,10 +55,19 @@ final class SessionConnectFixTests: XCTestCase {
         XCTAssertFalse(session.connectionFailed)
 
         mocks[0].enqueue(.data(tileFrame()))
-        try await waitUntil(timeout: 1) { session.framebufferImage != nil }
-        let grabsAfterTile = grabCount(mocks[0])
-        try await Task.sleep(for: .milliseconds(500))
-        XCTAssertEqual(grabCount(mocks[0]), grabsAfterTile)
+        try await waitUntil(timeout: 1) { session.framebufferImage != nil && session.status == "Connected" }
+        var grabsAfterTile = self.grabCount(mocks[0])
+        let settleDeadline = Date().addingTimeInterval(0.15)
+        while Date() < settleDeadline {
+            grabsAfterTile = self.grabCount(mocks[0])
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let quietDeadline = Date().addingTimeInterval(0.7)
+        while Date() < quietDeadline {
+            XCTAssertEqual(self.grabCount(mocks[0]), grabsAfterTile)
+            XCTAssertNotEqual(session.status, SessionConnectPolicy.requestingScreenAgainStatus)
+            try await Task.sleep(for: .milliseconds(50))
+        }
         XCTAssertFalse(session.connectionFailed)
         XCTAssertEqual(session.status, "Connected")
         session.disconnect()
