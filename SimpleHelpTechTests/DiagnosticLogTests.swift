@@ -84,8 +84,31 @@ final class DiagnosticLogTests: XCTestCase {
         let url = temporaryLogURL()
         let writer = DiagnosticsLog(capacity: 10, fileURL: url)
         writer.log("session", "persisted across disconnect")
+        writer.flushPendingWrites()
         let reader = DiagnosticsLog(capacity: 10, fileURL: url)
         XCTAssertEqual(reader.snapshot().map(\.message), ["persisted across disconnect"])
+    }
+
+    func testBufferedLogsSurviveAnExplicitFlushBeforeReload() {
+        let url = temporaryLogURL()
+        let writer = DiagnosticsLog(capacity: 10, fileURL: url)
+        writer.log("session", "Setup inbound", severity: .info, details: "plane=1 type=10026010")
+        writer.log("session", "Unpacking session notification batch")
+        writer.flushPendingWrites()
+        let reader = DiagnosticsLog(capacity: 10, fileURL: url)
+        XCTAssertEqual(
+            reader.snapshot().map(\.message),
+            ["Setup inbound", "Unpacking session notification batch"]
+        )
+    }
+
+    func testWarningsAreWrittenToDiskWithoutWaitingForTheBuffer() {
+        let url = temporaryLogURL()
+        let writer = DiagnosticsLog(capacity: 10, fileURL: url)
+        writer.warning("session", "Timed out waiting for transaction response", details: "elapsedMs=20030")
+        let reader = DiagnosticsLog(capacity: 10, fileURL: url)
+        XCTAssertEqual(reader.snapshot().map(\.message), ["Timed out waiting for transaction response"])
+        XCTAssertTrue(reader.snapshot().first?.details.contains("elapsedMs=20030") == true)
     }
 
     private func temporaryLogURL() -> URL {

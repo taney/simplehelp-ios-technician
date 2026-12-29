@@ -106,6 +106,10 @@ final class WebTechSocket {
         DiagnosticsLog.shared.noteTextFrame(inbound: false)
     }
 
+    func ping() async -> TimeInterval? {
+        await transport?.ping()
+    }
+
     private func requestLogging(_ request: URLRequest) {
         let origin = request.value(forHTTPHeaderField: "Origin") ?? ""
         let cookiePresent = request.value(forHTTPHeaderField: "Cookie") != nil
@@ -177,7 +181,10 @@ final class WebTechSocket {
         case .data(let data):
             DiagnosticsLog.shared.noteBinaryFrame()
             if authenticated {
-                delegate?.socket(self, didReceiveBinary: data)
+                let delegate = self.delegate
+                await MainActor.run {
+                    delegate?.socket(self, didReceiveBinary: data)
+                }
             }
         }
     }
@@ -191,7 +198,10 @@ final class WebTechSocket {
             handleMetadata(value["transientTechUser"])
             return
         }
-        delegate?.socket(self, didReceiveJSON: value)
+        let delegate = self.delegate
+        await MainActor.run {
+            delegate?.socket(self, didReceiveJSON: value)
+        }
     }
 
     private func handleLoginFrame(_ value: JSONValue) async {

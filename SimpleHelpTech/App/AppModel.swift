@@ -187,6 +187,13 @@ final class AppModel {
     func sessionClient(for launch: SessionLaunch) -> SessionClient {
         if let existing = liveSessions[launch.targetID] {
             existing.applyLaunchViewOnly(launch.viewOnly)
+            if existing.connectionFailed {
+                DiagnosticsLog.shared.log(
+                    "session",
+                    "Restarting failed session target=\(launch.targetID)"
+                )
+                existing.connect()
+            }
             return existing
         }
         let session = SessionClient(
@@ -233,7 +240,7 @@ final class AppModel {
     }
 
     func endLocalSession(_ session: LocalRemoteSession) {
-        liveSessions[session.targetID]?.disconnect()
+        liveSessions[session.targetID]?.closeByUser()
         liveSessions.removeValue(forKey: session.targetID)
         sessionManager.close(targetID: session.targetID)
         localSessions = sessionManager.sessions
@@ -346,10 +353,14 @@ final class AppModel {
     func handleScenePhase(_ phase: ScenePhase) {
         switch phase {
         case .inactive:
+            DiagnosticsLog.shared.flushPendingWrites()
+            liveSessions.values.forEach { $0.setAutomaticChecksPaused(true) }
             if isAuthenticated {
                 console.noteLifecyclePause()
             }
         case .background:
+            DiagnosticsLog.shared.flushPendingWrites()
+            liveSessions.values.forEach { $0.setAutomaticChecksPaused(true) }
             backgroundedAt = Date()
             if isAuthenticated {
                 console.suspendForBackground()
@@ -359,6 +370,7 @@ final class AppModel {
                 isLocked = true
             }
         case .active:
+            liveSessions.values.forEach { $0.setAutomaticChecksPaused(false) }
             applyBiometricLockIfNeeded()
             if isAuthenticated, !isLocked {
                 Task { await resumeConsoleIfNeeded(reason: "scene active") }

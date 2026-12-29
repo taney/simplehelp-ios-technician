@@ -29,6 +29,9 @@ struct NativeSessionView: View {
             Text("Opening session WebSocket")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Text(AppVersion.label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
@@ -108,22 +111,6 @@ struct SessionHostView: View {
                 .padding(.horizontal, 10)
                 .zIndex(10)
             }
-            .overlay(alignment: .bottom) {
-                if session.connectionFailed {
-                    VStack(spacing: 8) {
-                        Text("Disconnected")
-                            .font(.headline)
-                        Text(session.status)
-                            .font(.caption)
-                            .multilineTextAlignment(.center)
-                        Button("Reconnect") { session.connect() }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    .padding(16)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-                    .padding(.bottom, 28)
-                }
-            }
             .overlay(alignment: .topTrailing) {
                 SessionTelemetryOverlay(live: session.live, statusCaption: statusCaption)
                     .padding(.top, toolbarExpanded ? 58 : 52)
@@ -192,9 +179,28 @@ struct SessionHostView: View {
         } message: {
             Text(RemoteRestart.confirmationMessage(machineName: session.machineTitle.isEmpty ? session.launch.title : session.machineTitle))
         }
-        .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
-            if toolbarExpanded, Date().timeIntervalSince(lastInteraction) > 3.5 {
-                withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = false }
+        .task(id: session.launch.targetID) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                let menuOpen = sessionChromeMenuOpen
+                if SessionToolbarPolicy.shouldKeepExpanded(
+                    sessionReady: session.isSessionReady,
+                    connectionFailed: session.connectionFailed,
+                    menuOpen: menuOpen
+                ) {
+                    if !toolbarExpanded {
+                        toolbarExpanded = true
+                    }
+                    continue
+                }
+                if toolbarExpanded, SessionToolbarPolicy.shouldAutoHide(
+                    sessionReady: session.isSessionReady,
+                    connectionFailed: session.connectionFailed,
+                    menuOpen: menuOpen,
+                    idleFor: Date().timeIntervalSince(lastInteraction)
+                ) {
+                    withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = false }
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
@@ -363,6 +369,8 @@ struct SessionHostView: View {
                     }
                     Button("View Diagnostic Logs") { showSessionMenu = false; showDiagnostics = true }
                     Button("Main Menu") { showSessionMenu = false; showMainMenu = true }
+                    Text(AppVersion.label)
+                        .foregroundStyle(.secondary)
                     Button("Return to Console") {
                         showSessionMenu = false
                         model.closeSessionUI()
@@ -613,7 +621,7 @@ struct SessionHostView: View {
                 }
             }
         } label: {
-            Label(session.quality.shortTitle, systemImage: "speedometer")
+            Label(session.qualityPillTitle, systemImage: "speedometer")
                 .font(.caption.weight(.semibold))
         }
         .buttonStyle(.bordered)
@@ -632,6 +640,9 @@ struct SessionHostView: View {
                 .font(.caption)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
+            Text(AppVersion.label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             if let last = session.progressLog.last {
                 Text(last)
                     .font(.caption2.monospaced())
@@ -640,7 +651,7 @@ struct SessionHostView: View {
             }
             HStack {
                 if session.connectionFailed {
-                    Button("Reconnect") { session.connect() }
+                    Button("Reconnect") { session.reconnectFromUser() }
                         .buttonStyle(.borderedProminent)
                 }
                 Button("Close") {
@@ -728,9 +739,17 @@ struct SessionHostView: View {
             .accessibilityLabel("Resize desktop and terminal")
     }
 
+    private var sessionChromeMenuOpen: Bool {
+        showMainMenu || showSessionMenu || showClipboard || showDiagnostics
+            || showShortcutCustomize || showToolbarCustomize || showFileTransfer
+            || confirmRestart || confirmUnlockViewOnly || session.needsMachinePassword
+    }
+
     private func bumpHUD() {
         lastInteraction = Date()
-        withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = true }
+        if !toolbarExpanded {
+            withAnimation(.easeInOut(duration: 0.2)) { toolbarExpanded = true }
+        }
     }
 
     private static func keyboardOverlap(from notification: Notification) -> CGFloat {
@@ -751,12 +770,21 @@ private struct SessionTelemetryOverlay: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(live.performance.pillTitle)
-                .font(.caption2.monospacedDigit())
-                .lineLimit(1)
-                .frame(width: SessionHUDLayout.telemetryPillWidth, alignment: .center)
-                .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
+            HStack(spacing: 0) {
+                Text(SessionHUDLayout.latencyText(latencyMs: live.performance.latencyMs))
+                    .foregroundStyle(telemetryColor(SessionHUDLayout.latencyGrade(latencyMs: live.performance.latencyMs)))
+                Text(" · ")
+                    .foregroundStyle(.secondary)
+                Text(SessionHUDLayout.frameRateText(framesPerSecond: live.performance.framesPerSecond))
+                    .foregroundStyle(telemetryColor(SessionHUDLayout.frameRateGrade(framesPerSecond: live.performance.framesPerSecond, idle: live.performance.frameRateIdle)))
+            }
+            .font(.caption2.monospacedDigit())
+            .lineLimit(1)
+            .frame(width: SessionHUDLayout.telemetryPillWidth, alignment: .center)
+            .padding(.vertical, 4)
+            .background(.ultraThinMaterial, in: Capsule())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(live.performance.pillTitle)
             Text(statusCaption)
                 .font(.caption2)
                 .lineLimit(1)
@@ -764,6 +792,19 @@ private struct SessionTelemetryOverlay: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(.ultraThinMaterial, in: Capsule())
+        }
+    }
+
+    private func telemetryColor(_ grade: SessionTelemetryGrade) -> Color {
+        switch grade {
+        case .good:
+            return Color(red: 0.10, green: 0.48, blue: 0.22)
+        case .fair:
+            return Color(red: 0.62, green: 0.42, blue: 0.02)
+        case .poor:
+            return Color(red: 0.72, green: 0.12, blue: 0.12)
+        case .unmeasured:
+            return .secondary
         }
     }
 }
@@ -774,19 +815,22 @@ private struct SessionConnectingOverlay: View {
     var hidden: Bool
 
     var body: some View {
-        if !hidden && live.framebufferImage == nil {
+        if !hidden && (live.framebufferImage == nil || session.connectionFailed) {
             VStack(spacing: 12) {
                 if !session.connectionFailed {
                     ProgressView()
                 }
-                Text(session.connectionFailed ? "Disconnected" : "Connecting to \(session.launch.title)…")
+                Text(session.connectionFailed ? "Could not connect" : "Connecting to \(session.launch.title)…")
                     .font(.headline)
                 Text(session.status)
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
+                Text(AppVersion.label)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                 if session.connectionFailed {
-                    Button("Reconnect") { session.connect() }
+                    Button("Reconnect") { session.reconnectFromUser() }
                         .buttonStyle(.borderedProminent)
                 }
             }

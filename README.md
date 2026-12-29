@@ -23,9 +23,60 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.9`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.16`**
 
 ---
+
+## Highlights in `v2.1.16`
+
+- **First Screen Retry** — After the remote screen size arrives, the app waits about 3 seconds for the first tile. If none arrives, it resends the screen grab, continuous send, and full-frame request up to two times, then reconnects instead of leaving a black screen.
+- **Early Frames Kept** — Screen tiles that arrive before the display size are buffered and drawn as soon as the display is ready.
+- **Slow Machine History On The First Try** — A machine that recently took about 20 seconds to answer gets a first wait of at least 40 seconds, capped at 60 seconds. A fast server ping no longer cuts that wait to 10 or 15 seconds.
+- **Live Socket Keeps Waiting** — If `connectTo` is still unanswered but the socket is receiving server messages, the wait extends toward 60 seconds instead of dropping the connection.
+- **Background Retry** — Connection and retry timers pause while the app is inactive and resume when it returns to the foreground.
+- **Auto Starts Balanced On One Slow Ping** — A single ping over 150 ms starts Balanced. Low-Bandwidth still requires session samples or a power constraint.
+
+## Highlights in `v2.1.15`
+
+- **Color-Coded Session Stats** — The in-session pill colors latency and frame rate separately. Latency is green under 100 ms, yellow from 100 through 250 ms, and red above 250 ms. Frame rate is green at 8 fps or higher, yellow from 3 through 7 fps, and red at 2 fps or lower during active use. A value that has not been measured yet, or a frame rate after the remote screen has been idle with no input, stays neutral. The colors reuse the existing measurements and do not add polling or change Auto or manual quality.
+
+## Highlights in `v2.1.14`
+
+- **Auto Connection Mode** — Auto is the default. It measures server latency once, then uses existing session traffic to choose Crisp, Balanced, or Low-Bandwidth. A manual choice stays until you return to Auto.
+- **Supported Grab Settings Only** — Auto changes `SCREEN_GRAB` compression, color depth, filter, and suggested delay, plus the local publish interval. It does not change the remote display resolution. The grab area stays at the selected monitor's logical size.
+- **Adaptive Retries** — The first `connectTo` wait follows measured WebSocket ping latency: 10 seconds under 50 ms, 15 seconds from 50 to 150 ms, and 25 seconds above 150 ms. Later retries get more time, up to 60 seconds. If the ping is unavailable, the app uses a neutral 15-second wait instead of treating the handshake duration as latency.
+- **Low Overhead Monitoring** — Auto sends one bounded WebSocket ping before `connectTo`, then uses draw time, input response, and backlog. Idle desktops and low traffic do not lower quality. Low Power Mode and a hot device check less often and can still lower quality.
+
+## Highlights in `v2.1.13`
+
+- **Slow Machines Can Finish Connecting** — `connectTo` now waits up to 60 seconds. A machine that answers after about 20 seconds is no longer disconnected just before its reply arrives.
+- **Setup Timeout Starts After the Reply** — The remote-desktop setup timer starts only after `connectTo` succeeds, so a slow reply does not consume the setup window.
+- **Hard Stop Still Ends a Dead Connection** — If the machine never answers, the app closes the socket and shows one error with **Reconnect**.
+- **Console Notifications Are Not Connect Failures** — Session sockets ignore routine console notices such as `10004000`, `10013000`, and `10023000` instead of logging them as unhandled errors.
+- **Connection Timing Without Private Data** — The log records how many milliseconds `connectTo` waited, without credentials or message contents.
+- **Logs Survive Background and Close** — Diagnostic lines are flushed when the app leaves the foreground, and warnings are written immediately.
+
+## Highlights in `v2.1.12`
+
+- **Faster Screen Updates** — Tiles are drawn into the framebuffer without copying the whole desktop image after every tile. The canvas publishes at most once per display refresh.
+- **Snappier Pointer Input** — Pointer moves are coalesced to the latest position, and pointer motion no longer redraws the remote canvas until a new frame arrives.
+- **Less Diagnostic Overhead** — High-frequency cursor packets are no longer written to the log on every message, and diagnostic lines are buffered instead of opening the log file for each event.
+- **Session Timing Log** — Every couple of seconds the log records tile count, draw time, publish time, and frame gap so a later log can separate network delay from app processing delay.
+
+## Highlights in `v2.1.11`
+
+- **Session Notification Batches Are Unpacked** — The session socket now expands `NOTIFY_BATCH` (`10026010`) the same way the console does, so a batched `connectTo` reply or remote-user approval is handled instead of being ignored.
+- **Remote-User Approval Keeps Waiting** — If the remote user must accept the session, the app stays on that prompt instead of timing out after 20 seconds.
+- **One Connection Error** — A failed or timed-out connection shows a single error card with one **Reconnect** button.
+- **Clearer Setup Diagnostics** — During connection setup the log records plane, type, conversation id, keys, and nested batch types without credentials, tokens, client names, or message contents. Repeated mouse-move skip lines are throttled.
+
+## Highlights in `v2.1.10`
+
+- **Stalled Remote Connections Time Out** — If `connectTo` or session setup does not finish, the app stops waiting, closes the stalled socket, and shows a clear error with **Reconnect**.
+- **Reconnect Starts One Clean Attempt** — Reconnect opens a fresh session socket and sends a single new connect request instead of leaving the previous handshake hanging.
+- **Stable Session Toolbar** — Top toolbar buttons stay visible while connecting or after a failed connection, stay put while a menu is open, and no longer rebuild on every inbound session packet.
+- **Connection Diagnostics** — Timeouts and unexpected or unhandled incoming messages are written to the diagnostic log without passwords, tokens, or other secrets.
+- **Visible Version and Build** — The marketing version and build number appear on login, Machines, Settings, and the connecting / reconnect screens.
 
 ## Highlights in `v2.1.9`
 
@@ -52,7 +103,7 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 - **Multi-Monitor Switcher** — Switch between `Monitor 1`, `Monitor 2`, …, or `All` right from the floating HUD, with per-monitor zoom and pan memory.
 - **Up to 4 Live Sessions** — Keep up to four remote sessions connected simultaneously with a compact HUD switcher and an **Open Sessions** banner on Machines—hop between servers without re-handshaking.
 - **Bluetooth Mouse, Trackpad & Direct Touch** — Full hover, scroll, right-click, and drag support for hardware pointers on iOS 17+, plus clean direct-touch left-click isolation (two-finger tap or secondary pointer button for right-click).
-- **Quality Presets & Live Telemetry** — Switch between **Crisp**, **Balanced**, and **Low-Bandwidth** presets (updating WebTech `SCREEN_GRAB` compression, color depth, filter, and delay parameters) alongside a live latency / FPS pill.
+- **Quality Presets & Live Telemetry** — Use **Auto**, or switch manually between **Crisp**, **Balanced**, and **Low-Bandwidth**. These update WebTech `SCREEN_GRAB` compression, color depth, filter, and delay parameters, alongside a live latency / FPS pill. Auto does not change remote resolution.
 - **Keyboard Auto-Pan & Customizable Shortcut Bar** — Automatically pans the remote canvas so the cursor stays above the iOS keyboard, paired with a reorderable shortcut bar (`Ctrl+Alt+Del`, `Win+X`, `Alt+Tab`, `Ctrl+Shift+Esc`, `Win+R`, `Esc`, `Tab`, `Copy`, `Paste`, `F1–F12`).
 - **Draggable Split-Screen Terminal** — Side-by-side Remote Desktop + native VT100/ConPTY PowerShell terminal with a draggable divider and pinch-to-zoom.
 - **Device Information, Disk Usage & Remote Reboot** — Inspect multiple LAN/WAN IPs with one-tap copy, monitor local disk usage bars, and trigger confirmed `COMMAND_REBOOT` restarts (with a one-tap Terminal fallback if the bridge does not acknowledge).
@@ -108,29 +159,35 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ## Download, Sign & Sideload
 
-### Latest Build: `v2.1.9` (build `102`)
+### Current Test Build: `v2.1.16` (build `119` or higher)
 
-| Build | Download | Size |
-| --- | --- | --- |
-| **v2.1.9 · build 102** (Xcode 27.1, 119/119 unit tests passed) | [**SimpleHelpTech-v2.1.9-b102-unsigned.ipa**](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.9-b102/SimpleHelpTech-v2.1.9-b102-unsigned.ipa) | 3,462,787 bytes |
+This test version is produced by the [Build iOS IPA](.github/workflows/build-ios.yml) GitHub Actions workflow as an unsigned `.ipa` artifact. A GitHub Release is not published for the test build.
 
-Release page: [v2.1.9-b102](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.9-b102) · All builds: [Releases](https://github.com/taney/simplehelp-ios-technician/releases)
+Previous public build: [`v2.1.9` build `102`](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.9-b102) · All published builds: [Releases](https://github.com/taney/simplehelp-ios-technician/releases)
 
-Every successful push build publishes a [GitHub Release](https://github.com/taney/simplehelp-ios-technician/releases) tagged `v<version>-b<build>` with raw **`.ipa`** files attached directly (no zip wrapper):
+Successful `main` and version-tag builds publish a [GitHub Release](https://github.com/taney/simplehelp-ios-technician/releases) tagged `v<version>-b<build>` with raw **`.ipa`** files attached directly (no zip wrapper):
 
 - `SimpleHelpTech-v<version>-b<build>-unsigned.ipa`
 - `SimpleHelpTech-v<version>-b<build>-signed.ipa` *(attached automatically when repository signing secrets are configured)*
 
 ### Install on iPhone / iPhone Duo
 
-1. On your device, download [SimpleHelpTech-v2.1.9-b102-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.9-b102/SimpleHelpTech-v2.1.9-b102-unsigned.ipa) directly (or pick any build from [Releases](https://github.com/taney/simplehelp-ios-technician/releases)).
+1. Download the unsigned `SimpleHelpTech-v2.1.16-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
 2. Sign and install using **ArcticSign**, **AltStore**, **SideStore**, **Sideloadly**, or **Apple Configurator**.
-3. Launch the app, confirm your SimpleHelp server URL, and sign in with your technician credentials.
+3. Launch the app and confirm the version label reads **v2.1.16** with the matching build number.
+4. Confirm your SimpleHelp server URL and sign in with your technician credentials.
+5. Leave quality on **Auto**, or pick Crisp, Balanced, or Low-Bandwidth. If a remote session stays on **Connecting** and the machine never answers, wait for the timeout and automatic retry, then tap **Reconnect** if needed.
+
+### If a connection stalls
+
+1. Leave the session open. The first wait follows measured server latency, from 10 to 25 seconds, or 15 seconds if the ping is unavailable. A machine with a recent slow connection waits at least 40 seconds, and an active socket can extend the wait toward 60 seconds. Remote approval, machine updates, and password entry keep their longer waits. If the screen size arrives but no tile draws, the app resends the screen request and then reconnects.
+2. If the automatic retries finish without a connection, read the timeout message and tap **Reconnect**.
+3. Copy diagnostic logs from Settings or the session menu if you need to inspect the timeout. Logs omit credentials and record the connect wait in milliseconds.
 
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.9-b102-unsigned.ipa
+unzip SimpleHelpTech-v2.1.16-b119-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -194,14 +251,59 @@ xcodebuild -project SimpleHelpTech.xcodeproj \
   -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, Keychain persistence, nested groups, pointer/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed, vault storage, Toolbox batch execution, monitor switching, shortcut-bar persistence, pinned/recent ordering, quality presets, LAN IP & disk volume parsing, restart framing, file-transfer models, 4-session multi-session switching, and diagnostic log redaction, ring-buffer limits, and copy output.
+Unit tests cover the `SHWB` parser, plane multiplexer, key mapping, auth handshake, Keychain persistence, nested groups, pointer/keyboard/terminal/CAD frames, split-ratio clamping, Enter as Typed, vault storage, Toolbox batch execution, monitor switching, shortcut-bar persistence, pinned/recent ordering, quality presets, LAN IP & disk volume parsing, restart framing, file-transfer models, 4-session multi-session switching, diagnostic log redaction, ring-buffer limits, copy output, log flush after backgrounding, stalled-connection timeouts, a delayed `connectTo` reply, a single clean reconnect attempt, unpacking batched session notifications, Auto quality selection, adaptive retry waits, and passive monitoring overhead.
 
 ### GitHub Actions CI
-Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) runs on the `xcode-27` runner to generate the project, execute unit tests, archive an unsigned Release `.ipa` (plus a signed `.ipa` when `IOS_P12_BASE64`, `IOS_P12_PASSWORD`, and `IOS_PROVISION_BASE64` secrets are configured), and publish directly to GitHub Releases on push.
+Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) runs on the `xcode-27` runner to generate the project, execute unit tests, and archive an unsigned Release `.ipa` (plus a signed `.ipa` when `IOS_P12_BASE64`, `IOS_P12_PASSWORD`, and `IOS_PROVISION_BASE64` secrets are configured). GitHub Releases are published from `main` and version tags. Feature-branch test builds keep the unsigned IPA as a workflow artifact.
 
 ---
 
 ## Changelog
+
+### v2.1.16 (build 119+)
+- A missing first screen tile triggers a resend, then a clean reconnect, instead of a silent black screen.
+- Tiles that arrive before the screen size are buffered and replayed.
+- Recent slow connect history raises the first wait, with a 40-second floor and a 60-second cap.
+- An active socket that is still receiving messages extends the connect wait toward 60 seconds.
+- Backgrounding pauses connect and retry timers; foregrounding resumes them.
+- One ping over 150 ms no longer starts Low-Bandwidth by itself.
+
+### v2.1.15 (build 118+)
+- The session statistics pill colors latency and frame rate independently.
+- Latency is green under 100 ms, yellow from 100 through 250 ms, and red above 250 ms.
+- Frame rate is green at 8 fps or higher, yellow from 3 through 7 fps, and red at 2 fps or lower during active use. An unmeasured value, or a quiet screen with no input, stays neutral.
+
+### v2.1.14 (build 115+)
+- Auto is the default connection mode and can be overridden with Crisp, Balanced, or Low-Bandwidth.
+- Auto uses one latency measurement and passive session counters. It changes supported `SCREEN_GRAB` settings and local publish pacing, not remote resolution.
+- The first connection wait follows one WebSocket ping. Later retries get more time, up to 60 seconds.
+- Quality drops only on slow input response, slow drawing, or backlog, and it can recover when those measurements improve.
+- Low Power Mode and a hot device check less often and can still lower quality. Ending a session cancels a pending retry.
+
+### v2.1.13 (build 113+)
+- `connectTo` waits up to 60 seconds so a slow remote machine can answer after about 20 seconds.
+- The setup timer starts after the `connectTo` reply, and a connection that never answers still ends with one error and **Reconnect**.
+- Routine console notifications are ignored during a session instead of being logged as unhandled errors.
+- Connect timing is logged in milliseconds, and diagnostic lines are flushed when the app backgrounds or closes.
+
+### v2.1.12 (build 111+)
+- Remote desktop tiles no longer rebuild the full canvas image after every tile, and the session publishes frames at display refresh rate.
+- Pointer moves send the latest position instead of queueing every intermediate move, and pointer motion no longer forces a canvas redraw by itself.
+- Cursor packets are omitted from the diagnostic log, and log writes are buffered.
+- A periodic timing line records draw time, publish time, and frame gap without machine names or screen contents.
+
+### v2.1.11 (build 109+)
+- Session sockets unpack `NOTIFY_BATCH` messages, including batched `connectTo` replies and remote-user approval notices.
+- A remote-user approval prompt no longer fails at the normal 20-second `connectTo` timeout.
+- A failed or timed-out connection shows one error card and one **Reconnect** button.
+- Setup logs record message structure and nested batch types without credentials or message contents.
+
+### v2.1.10 (build 103+)
+- A remote connection that never receives a `connectTo` reply, or never finishes session setup, now times out instead of remaining on **Connecting** with a black screen.
+- Timeout cleanup closes the stalled session socket and shows **Reconnect**, which starts one clean connection attempt.
+- The top session toolbar stays visible while connecting, after a failed connection, and while a menu is open.
+- Diagnostic logs record connection timeouts and unhandled incoming messages without credentials.
+- The app shows **v2.1.10** and the build number on login, Machines, Settings, and the connecting screen.
 
 ### v2.1.9 (build 102)
 - **Download:** [SimpleHelpTech-v2.1.9-b102-unsigned.ipa](https://github.com/taney/simplehelp-ios-technician/releases/download/v2.1.9-b102/SimpleHelpTech-v2.1.9-b102-unsigned.ipa) · [Release page](https://github.com/taney/simplehelp-ios-technician/releases/tag/v2.1.9-b102) (Pre-release; `v2.1.3-b86` remains Latest)

@@ -55,4 +55,11 @@ enum AuthError: LocalizedError {
         case .unexpected(let message): return message
         }
     }
+
+    var isTimeout: Bool {
+        if case .transport(let message) = self {
+            return message.localizedCaseInsensitiveContains("timed out")
+        }
+        return false
+    }
 }

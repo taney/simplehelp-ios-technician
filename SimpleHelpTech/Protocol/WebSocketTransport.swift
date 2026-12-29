@@ -19,6 +19,11 @@ protocol WebSocketTransporting: AnyObject {
     func send(text: String) async throws
     func receive() async throws -> WebSocketIncoming
     func cancel()
+    func ping() async -> TimeInterval?
+}
+
+extension WebSocketTransporting {
+    func ping() async -> TimeInterval? { nil }
 }
 
 final class URLSessionWebSocketTransport: NSObject, WebSocketTransporting, URLSessionWebSocketDelegate {
@@ -77,6 +82,18 @@ final class URLSessionWebSocketTransport: NSObject, WebSocketTransporting, URLSe
         @unknown default:
             throw AuthError.transport("Unsupported WebSocket frame.")
         }
+    }
+
+    func ping() async -> TimeInterval? {
+        guard let task else { return nil }
+        let started = Date()
+        let succeeded = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            task.sendPing { error in
+                continuation.resume(returning: error == nil)
+            }
+        }
+        guard succeeded else { return nil }
+        return Date().timeIntervalSince(started)
     }
 
     func cancel() {
