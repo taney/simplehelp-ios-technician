@@ -8,7 +8,6 @@ struct DiagnosticsView: View {
     @State private var newestFirst = false
     @State private var copyConfirmation = ""
     @State private var confirmClear = false
-    @State private var exportURL: URL?
     @State private var counters = DiagnosticsLog.shared.counters()
 
     var body: some View {
@@ -70,15 +69,6 @@ struct DiagnosticsView: View {
                         .padding(.vertical, 10)
                 }
                 .buttonStyle(.borderedProminent)
-                if let exportURL {
-                    ShareLink(item: exportURL) {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.vertical, 10)
-                            .padding(.horizontal, 8)
-                    }
-                    .buttonStyle(.bordered)
-                }
             }
             HStack {
                 Text("Text \(counters.textIn)/\(counters.textOut) · Binary \(counters.binaryIn) · Tiles \(counters.tiles)")
@@ -153,7 +143,6 @@ struct DiagnosticsView: View {
     private func refresh() {
         events = DiagnosticsLog.shared.snapshot()
         counters = DiagnosticsLog.shared.counters()
-        exportURL = DiagnosticExport.writeTemporaryFile()
         if category != "All", !categories.contains(category) {
             category = "All"
         }

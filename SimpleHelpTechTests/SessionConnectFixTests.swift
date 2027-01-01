@@ -174,6 +174,50 @@ final class SessionConnectFixTests: XCTestCase {
     }
 
     @MainActor
+    func testForegroundReconnectKeepsTheLastFrameAndOpensOneSocket() async throws {
+        var mocks: [MockWebSocketTransport] = []
+        let clock = ManualSessionClock()
+        let session = makeSession(automaticRetryLimit: 0, clock: clock) { mocks.append($0) }
+        session.connect()
+        try await finishHandshake(mocks[0])
+        try await completeSetup(mocks[0])
+        try await sendScreenSize(mocks[0])
+        mocks[0].enqueue(.data(tileFrame()))
+        try await waitUntil(timeout: 1) { session.framebufferImage != nil && session.isSessionReady }
+        let frame = session.framebufferImage
+
+        mocks[0].fail(AuthError.transport("Software caused connection abort"))
+        try await waitUntil(timeout: 1) { session.connectionFailed }
+        session.resumeConnectAfterForeground(backgroundedFor: 30)
+        session.resumeConnectAfterForeground(backgroundedFor: 30)
+        XCTAssertEqual(mocks.count, 2)
+        XCTAssertNotNil(session.framebufferImage)
+        XCTAssertNotNil(session.framebufferImage)
+        XCTAssertNotNil(frame)
+        XCTAssertTrue(session.isReconnecting)
+        XCTAssertEqual(session.status, "Reconnecting…")
+        XCTAssertEqual(session.displays.count, 1)
+        session.disconnect()
+    }
+
+    @MainActor
+    func testBackgroundPauseDoesNotCountAgainstTheConnectTimeout() async throws {
+        var mocks: [MockWebSocketTransport] = []
+        let clock = ManualSessionClock()
+        let session = makeSession(connectToTimeout: 1, automaticRetryLimit: 0, clock: clock) { mocks.append($0) }
+        session.connect()
+        try await finishHandshake(mocks[0])
+        session.pauseConnectForBackground()
+        await advance(clock, 5)
+        XCTAssertFalse(session.connectionFailed)
+        XCTAssertEqual(mocks.count, 1)
+        session.resumeConnectAfterForeground(backgroundedFor: 5)
+        await advance(clock, 0.2)
+        XCTAssertFalse(session.connectionFailed)
+        session.closeByUser()
+    }
+
+    @MainActor
     func testBackgroundPausesAPendingRetryAndForegroundRestartsIt() async throws {
         var mocks: [MockWebSocketTransport] = []
         let clock = ManualSessionClock()

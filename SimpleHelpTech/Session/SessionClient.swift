@@ -51,6 +51,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private var retryPending = false
     private var connectProgressTask: Task<Void, Never>?
     private var didEvaluateInitialQuality = false
+    private var connectInFlight = false
+    private var lastReadyAt: Date?
+    @Published var isReconnecting = false
     private var connectTimeoutStartedAt: Date?
     private var connectTimeoutDuration: TimeInterval = 0
     private var setupWatchdogStartedAt: Date?
@@ -245,8 +248,27 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func connect() {
+        if connectInFlight, socket != nil, !connectionFailed {
+            note("Connect already in progress target=\(launch.targetID)")
+            return
+        }
+        let preservedFrame = framebufferImage
+        let preservedDisplays = displays
+        let preservedDisplayIndex = selectedDisplayIndex
+        let preservedMonitor = monitorChoice
         disconnect()
         connectGeneration += 1
+        connectInFlight = true
+        if preservedFrame != nil, lastReadyAt != nil {
+            framebufferImage = preservedFrame
+            displays = preservedDisplays
+            selectedDisplayIndex = preservedDisplayIndex
+            monitorChoice = preservedMonitor
+            isReconnecting = true
+            status = "Reconnecting…"
+        } else {
+            isReconnecting = false
+        }
         userEnded = false
         isTerminated = false
         connectionFailed = false
@@ -284,8 +306,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         layoutMode = .desktop
         showTerminal = false
         splitTerminal = false
-        monitorChoice = .display(0)
-        selectedDisplayIndex = 0
+        if !isReconnecting {
+            monitorChoice = .display(0)
+            selectedDisplayIndex = 0
+        }
         viewportMemory.reset()
         performance = SessionPerformance()
         lastFramebufferPublish = .distantPast
@@ -303,10 +327,14 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         )
         socket.delegate = self
         self.socket = socket
-        displays = []
-        selectedDisplayIndex = 0
+        if !isReconnecting {
+            displays = []
+            selectedDisplayIndex = 0
+        }
         note("Opening session socket for \(launch.title) target=\(launch.targetID)")
-        status = "Connecting to \(launch.title)…"
+        if !isReconnecting {
+            status = "Connecting to \(launch.title)…"
+        }
         let token = auth.currentSessionTokenWithSource()
         note("Session token source=\(token.source) length=\(token.token?.count ?? 0)")
         socket.connect(sessionToken: token.token, tokenSource: token.source)
@@ -478,11 +506,23 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         pauseConnectWork()
     }
 
-    func resumeConnectAfterForeground() {
+    func pauseConnectForBackground() {
+        pauseConnectWork()
+    }
+
+    func resumeConnectAfterForeground(backgroundedFor: TimeInterval? = nil) {
         if connectPaused {
             resumeConnectWork()
         }
-        if connectionFailed, !userEnded, !isSessionReady {
+        let socketLost = socket == nil || connectionFailed || !isSessionReady
+        let recent = (backgroundedFor ?? 0) <= 180
+        if socketLost, !userEnded, lastReadyAt != nil, recent {
+            note("Foreground resume is reconnecting the same machine and keeping the last frame")
+            isReconnecting = true
+            status = "Reconnecting…"
+            connectionFailed = false
+            connect()
+        } else if connectionFailed, !userEnded, !isSessionReady {
             note("Foreground resume is reconnecting a session whose socket closed")
             connect()
         } else if !userEnded, !connectionFailed {
@@ -954,7 +994,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             self.user = TechUser.parse(user)
             guard !self.connectionFailed, !self.userEnded else { return }
             self.note("Session metadata ready; sending connectTo for \(self.launch.targetID)")
-            self.status = "Connecting to \(self.launch.title)…"
+            if !self.isReconnecting {
+                self.status = "Connecting to \(self.launch.title)…"
+            }
             await self.measureServerLatencyBeforeConnect()
             guard !self.userEnded, !self.connectionFailed else { return }
             await self.connectToTarget()
@@ -1277,6 +1319,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             licenseOrPermissionFailure: licenseOrPermissionFailure
         )
         connectionFailed = true
+        connectInFlight = false
         isSessionReady = false
         status = message
         note(diagnostic ?? message)
@@ -1381,6 +1424,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         try? await sendSession(subplane: 0, payload: user.basicTechUser)
         setupComplete = true
         isSessionReady = true
+        connectInFlight = false
+        isReconnecting = false
+        lastReadyAt = clock.now()
         waitingForRemoteAccept = false
         abandonPendingConnectTransactions()
         cancelConnectTimeouts()
@@ -1978,7 +2024,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         connectToTimeoutTask?.cancel()
         setupTimeoutTask?.cancel()
         firstFrameWatchdogTask?.cancel()
-        note("Paused connection timers while the app is inactive")
+        note("Paused connection timers while the app is in the background")
     }
 
     private func resumeConnectWork() {

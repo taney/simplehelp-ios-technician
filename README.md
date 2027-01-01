@@ -34,6 +34,7 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 - **First-Frame Watchdog After Setup** — The watchdog starts only after `SOCKET_PASSWORDOK` and the screen request. Retries resend continuous send and full frame on the same socket. It does not disconnect while `connectTo` is still pending.
 - **Brief Inactive Does Not Drop The Session** — Control Center or the notification shade does not pause connect timers. Backgrounding holds the pending connect for about 30 seconds, then returning resumes the same socket when it is still open.
 - **Faster First Quality Choice** — A machine with a recent slow connect starts in Low-Bandwidth, then Auto can step up. The first quality sample is taken after about 5 seconds.
+- **Return Keeps The Last Frame** — Coming back to the same machine within a few minutes keeps the last screen, shows Reconnecting, and opens one session socket. Copying diagnostic logs stays in the app and does not open a share sheet.
 
 ## Highlights in `v2.1.16`
 
@@ -273,7 +274,9 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 - Attempt 0 uses machine connect history, including the p90 of recent connects plus a margin, and a slow machine waits 60 seconds. The connecting screen counts the seconds while the machine accepts.
 - A machine with a recent slow connect starts in Low-Bandwidth, and the first Auto sample is taken after about 5 seconds.
 - The first-frame watchdog starts only after session setup and only resends screen requests on the same socket while connect is pending.
-- A brief inactive state no longer pauses the session. Backgrounding holds a pending connect for about 30 seconds.
+- A brief inactive state no longer pauses the session. Backgrounding holds a pending connect for about 30 seconds, and that background time does not count against the connect timeout.
+- Returning to the same machine within a few minutes keeps the last screen, shows Reconnecting, and opens one session socket without waiting for the console list.
+- Copying diagnostic logs uses the clipboard and does not open a share sheet.
 - Technician online/offline notifications are logged, and a cancelled LAN IP lookup is not reported as a failure.
 
 ### v2.1.16 (build 119+)

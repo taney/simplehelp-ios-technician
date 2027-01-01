@@ -198,7 +198,7 @@ final class AppModel {
     func sessionClient(for launch: SessionLaunch) -> SessionClient {
         if let existing = liveSessions[launch.targetID] {
             existing.applyLaunchViewOnly(launch.viewOnly)
-            if existing.connectionFailed {
+            if existing.connectionFailed, !existing.isReconnecting {
                 DiagnosticsLog.shared.log(
                     "session",
                     "Restarting failed session target=\(launch.targetID)"
@@ -372,15 +372,17 @@ final class AppModel {
         case .background:
             DiagnosticsLog.shared.flushPendingWrites()
             backgroundedAt = Date()
+            liveSessions.values.forEach { $0.pauseConnectForBackground() }
             beginConnectBackgroundHold()
             if settings.biometricLockEnabled, settings.biometricLockTimeout == .immediately {
                 isLocked = true
             }
         case .active:
             endConnectBackgroundHold()
+            let backgroundedFor = backgroundedAt.map { Date().timeIntervalSince($0) }
             liveSessions.values.forEach {
                 $0.setAutomaticChecksPaused(false)
-                $0.resumeConnectAfterForeground()
+                $0.resumeConnectAfterForeground(backgroundedFor: backgroundedFor)
             }
             applyBiometricLockIfNeeded()
             if isAuthenticated, !isLocked {
@@ -396,6 +398,12 @@ final class AppModel {
         DiagnosticsLog.shared.log("console", "Resume requested (\(reason)) ready=\(console.isReady)")
         if console.isReady {
             console.clearLifecyclePause()
+            consoleTick += 1
+            return
+        }
+        if !liveSessions.isEmpty {
+            DiagnosticsLog.shared.log("console", "Foreground session reconnect is not waiting for a console status check")
+            console.resumeAfterForeground()
             consoleTick += 1
             return
         }
