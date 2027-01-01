@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 
 @MainActor
 @Observable
@@ -32,6 +33,9 @@ final class AppModel {
     private var pendingUsername = ""
     private var pendingPassword = ""
     private var silentReloginInFlight = false
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var backgroundHoldTask: Task<Void, Never>?
+    var backgroundHoldSeconds: TimeInterval = 30
 
     init() {
         let auth = AuthClient(serverURL: SettingsStore().normalizedServerURL, session: urlSession, keychain: keychain)
@@ -303,7 +307,11 @@ final class AppModel {
             }
             return ips
         } catch {
-            DiagnosticsLog.shared.error("console", "LAN IP lookup failed: \(error.localizedDescription)")
+            if Self.isCancellation(error) {
+                DiagnosticsLog.shared.log("console", "LAN IP lookup cancelled")
+            } else {
+                DiagnosticsLog.shared.error("console", "LAN IP lookup failed: \(error.localizedDescription)")
+            }
             if let properties = try? await fetchServerMachineProperties(machineID: machineID) {
                 return MachineNetworkInfo.lanIPs(fromProperties: properties)
             }
@@ -354,23 +362,19 @@ final class AppModel {
         switch phase {
         case .inactive:
             DiagnosticsLog.shared.flushPendingWrites()
-            liveSessions.values.forEach { $0.setAutomaticChecksPaused(true) }
-            if isAuthenticated {
-                console.noteLifecyclePause()
-            }
         case .background:
             DiagnosticsLog.shared.flushPendingWrites()
-            liveSessions.values.forEach { $0.setAutomaticChecksPaused(true) }
             backgroundedAt = Date()
-            if isAuthenticated {
-                console.suspendForBackground()
-                consoleTick += 1
-            }
+            beginConnectBackgroundHold()
             if settings.biometricLockEnabled, settings.biometricLockTimeout == .immediately {
                 isLocked = true
             }
         case .active:
-            liveSessions.values.forEach { $0.setAutomaticChecksPaused(false) }
+            endConnectBackgroundHold()
+            liveSessions.values.forEach {
+                $0.setAutomaticChecksPaused(false)
+                $0.resumeConnectAfterForeground()
+            }
             applyBiometricLockIfNeeded()
             if isAuthenticated, !isLocked {
                 Task { await resumeConsoleIfNeeded(reason: "scene active") }
@@ -473,6 +477,58 @@ final class AppModel {
         authStep = .credentials
         DiagnosticsLog.shared.log("auth", "Entering console -> opening WebSocket")
         console.connect()
+    }
+
+    private func beginConnectBackgroundHold() {
+        liveSessions.values.forEach {
+            $0.setAutomaticChecksPaused(true)
+            $0.holdConnectThroughBackground()
+        }
+        if backgroundTaskID == .invalid {
+            backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "simplehelp-connect") { [weak self] in
+                Task { @MainActor in
+                    self?.finishConnectBackgroundHold()
+                }
+            }
+        }
+        backgroundHoldTask?.cancel()
+        let hold = backgroundHoldSeconds
+        backgroundHoldTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(hold))
+            guard let self, !Task.isCancelled else { return }
+            self.finishConnectBackgroundHold()
+        }
+        DiagnosticsLog.shared.log("session", "Background hold started seconds=\(Int(hold))")
+    }
+
+    private func finishConnectBackgroundHold() {
+        backgroundHoldTask?.cancel()
+        backgroundHoldTask = nil
+        liveSessions.values.forEach { $0.pauseConnectAfterBackgroundHold() }
+        if isAuthenticated {
+            console.suspendForBackground()
+            consoleTick += 1
+        }
+        endBackgroundTask()
+        DiagnosticsLog.shared.log("session", "Background hold ended; connection timers paused")
+    }
+
+    private func endConnectBackgroundHold() {
+        backgroundHoldTask?.cancel()
+        backgroundHoldTask = nil
+        endBackgroundTask()
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTaskID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTaskID)
+        backgroundTaskID = .invalid
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSURLErrorDomain && nsError.code == URLError.cancelled.rawValue
     }
 
     private func describe(_ error: Error) -> String {

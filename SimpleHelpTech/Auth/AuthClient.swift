@@ -42,6 +42,10 @@ final class AuthClient {
 
     func login(username: String, password: String) async throws -> LoginResult {
         restorePersistedCookies()
+        let host = serverURL.host ?? ""
+        let trustFound = keychain.readDeviceKey(server: host, username: username) != nil
+        let deviceIDPresent = !keychain.stableDeviceIdentifier().isEmpty
+        await log("Login trust token found=\(trustFound) sentOnHTTPLogin=false deviceIDPresent=\(deviceIDPresent)")
         let json = try await post("/auth/v1/account/login", body: AuthPayloads.login(username: username, password: password))
         let result = parseLogin(json)
         persistSession(from: result.sessionToken)
@@ -210,8 +214,9 @@ final class AuthClient {
     private func logCookieState(prefix: String) async {
         let names = CookieSession.cookieNames(for: serverURL)
         let host = serverURL.host ?? ""
-        let hasDeviceKey = keychain.readDeviceKey(host: host) != nil
-        await log("\(prefix) cookies=[\(names.joined(separator: ","))] totpDeviceTokenSaved=\(hasDeviceKey)")
+        let username = keychain.readCredentials()?.username ?? ""
+        let hasDeviceKey = keychain.readDeviceKey(server: host, username: username) != nil
+        await log("\(prefix) cookies=[\(names.joined(separator: ","))] totpDeviceTokenSaved=\(hasDeviceKey) trustTokenFound=\(hasDeviceKey)")
     }
 
     private func log(_ message: String) async {

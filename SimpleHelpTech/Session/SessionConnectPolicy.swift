@@ -55,7 +55,8 @@ enum SessionConnectPolicy {
              SHPC.notifyMachineRemoved, SHPC.notifyMachineRemovedByID,
              SHPC.notifyMachineFilterableChanged, SHPC.notifyMachineDataChanged,
              SHPC.notifySessionAdded, SHPC.notifySessionRemoved,
-             SHPC.notifyTechPresence, SHPC.notifyUnknown23000:
+             SHPC.notifyTechPresence, SHPC.notifyUnknown23000,
+             SHPC.notifyTechOnline, SHPC.notifyTechOffline:
             return true
         default:
             return false

@@ -224,8 +224,10 @@ final class WebTechSocket {
             close()
         case SHPC.totpTokenRequest:
             setState(.waitingForDeviceKey, "Remembered-device token requested")
-            let key = keychain.readDeviceKey(host: host)
-            log("TOTP device token requested; sending saved token=\(key != nil)")
+            let username = keychain.readCredentials()?.username ?? ""
+            let key = keychain.readDeviceKey(server: host, username: username)
+            let deviceIDPresent = !keychain.stableDeviceIdentifier().isEmpty
+            log("TOTP device token requested; trust token found=\(key != nil) sent=\(key != nil) deviceIDPresent=\(deviceIDPresent)")
             do {
                 try await sendJSON(PlaneMultiplexer.rememberedDeviceReply(key: key))
             } catch {
@@ -233,8 +235,10 @@ final class WebTechSocket {
             }
         case SHPC.totpTokenSet:
             if let key = value["message"].string, !key.isEmpty {
-                keychain.saveDeviceKey(key, host: host)
-                log("Saved TOTP device token for host \(host)")
+                let username = keychain.readCredentials()?.username ?? ""
+                keychain.saveDeviceKey(key, server: host, username: username)
+                _ = keychain.stableDeviceIdentifier()
+                log("Saved TOTP device token for server \(host) usernamePresent=\(!username.isEmpty)")
             } else {
                 log("TOTP device token set arrived without a key")
             }

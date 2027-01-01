@@ -543,8 +543,15 @@ final class ConsoleReconnectTests: XCTestCase {
                 wanIP: ""
             )
         ])
+        model.backgroundHoldSeconds = 0.05
         model.handleScenePhase(.inactive)
+        XCTAssertFalse(model.console.isPaused)
         model.handleScenePhase(.background)
+        XCTAssertFalse(model.console.isPaused)
+        let pauseDeadline = Date().addingTimeInterval(1)
+        while Date() < pauseDeadline, !model.console.isPaused {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
         XCTAssertTrue(model.console.isPaused)
         XCTAssertNil(model.console.lastError)
         XCTAssertFalse(model.console.connectionDetail.localizedCaseInsensitiveContains("abort"))
@@ -641,6 +648,11 @@ final class KeychainStoreTests: XCTestCase {
     func testCookieAndTOTPDeviceTokenPersistence() {
         store.saveDeviceKey("device-secret", host: "HPConnect.me")
         XCTAssertEqual(store.readDeviceKey(host: "hpconnect.me"), "device-secret")
+        store.saveDeviceKey("user-secret", server: "hpconnect.me", username: "Taney")
+        XCTAssertEqual(store.readDeviceKey(server: "HPConnect.me", username: "taney"), "user-secret")
+        let firstID = store.stableDeviceIdentifier()
+        XCTAssertFalse(firstID.isEmpty)
+        XCTAssertEqual(store.stableDeviceIdentifier(), firstID)
 
         let cookies = [
             StoredCookie(cookie: HTTPCookie(properties: [

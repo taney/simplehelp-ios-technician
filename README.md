@@ -23,9 +23,16 @@
 
 Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded and unfolded **iPhone Duo** displays render full-bleed, edge-to-edge with zero letterboxing or compatibility-mode scaling.
 
-> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.16`**
+> Protocol documentation: [`docs/simplehelp-webtech-protocol.md`](docs/simplehelp-webtech-protocol.md) · Current marketing version: **`v2.1.17`**
 
 ---
+
+## Highlights in `v2.1.17`
+
+- **Trusted Device Survives Updates** — The SimpleHelp remembered-device token and a stable client identifier are stored in the default app Keychain, keyed by server and username. The app does not use `identifierForVendor`, and it does not set a team-prefixed Keychain access group. Login restores saved cookies, and the WebSocket handshake sends the stored token. The diagnostic log records whether that token was found and sent.
+- **Slow Machine Wait On The First Try** — Attempt 0 uses the longer of the ping-based wait and the machine's recent p90 connect time plus a margin. History is kept per machine across launches. A machine that recently took about 24 seconds waits at least 40 seconds, even when the ping is about 127 ms.
+- **First-Frame Watchdog After Setup** — The watchdog starts only after `SOCKET_PASSWORDOK` and the screen request. Retries resend continuous send and full frame on the same socket. It does not disconnect while `connectTo` is still pending.
+- **Brief Inactive Does Not Drop The Session** — Control Center or the notification shade does not pause connect timers. Backgrounding holds the pending connect for about 30 seconds, then returning resumes the same socket when it is still open.
 
 ## Highlights in `v2.1.16`
 
@@ -159,7 +166,7 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 
 ## Download, Sign & Sideload
 
-### Current Test Build: `v2.1.16` (build `119` or higher)
+### Current Test Build: `v2.1.17` (build `127` or higher)
 
 This test version is produced by the [Build iOS IPA](.github/workflows/build-ios.yml) GitHub Actions workflow as an unsigned `.ipa` artifact. A GitHub Release is not published for the test build.
 
@@ -172,9 +179,9 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 
 ### Install on iPhone / iPhone Duo
 
-1. Download the unsigned `SimpleHelpTech-v2.1.16-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
+1. Download the unsigned `SimpleHelpTech-v2.1.17-b<build>-unsigned.ipa` from the GitHub Actions run for this test build.
 2. Sign and install using **ArcticSign**, **AltStore**, **SideStore**, **Sideloadly**, or **Apple Configurator**.
-3. Launch the app and confirm the version label reads **v2.1.16** with the matching build number.
+3. Launch the app and confirm the version label reads **v2.1.17** with the matching build number.
 4. Confirm your SimpleHelp server URL and sign in with your technician credentials.
 5. Leave quality on **Auto**, or pick Crisp, Balanced, or Low-Bandwidth. If a remote session stays on **Connecting** and the machine never answers, wait for the timeout and automatic retry, then tap **Reconnect** if needed.
 
@@ -187,7 +194,7 @@ Successful `main` and version-tag builds publish a [GitHub Release](https://gith
 ### Local Signing (Optional)
 
 ```bash
-unzip SimpleHelpTech-v2.1.16-b119-unsigned.ipa
+unzip SimpleHelpTech-v2.1.17-b127-unsigned.ipa
 codesign --force --sign "Apple Development: Your Name (TEAMID)" \
   --entitlements entitlements.plist \
   Payload/SimpleHelpTech.app
@@ -200,7 +207,7 @@ zip -qry SimpleHelpTech-signed.ipa Payload
 
 ### Sign-In & Trusted Device
 - Native username/password authentication against `/auth/v1/account/*`, email or TOTP MFA, forced password reset, and logout.
-- Session cookies and trusted-device tokens (`SHPC.totpTokenSet`) persist securely in the iOS Keychain so a trusted device is not prompted for TOTP on every launch.
+- Session cookies and trusted-device tokens (`SHPC.totpTokenSet`) persist in the default iOS Keychain, keyed by server and username, so a trusted device is not prompted for TOTP after an app update.
 - Optional Face ID / Touch ID lock, remembered technician password, and silent re-login when the session cookie expires.
 
 ### Console & Multi-Session
@@ -259,6 +266,13 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 ---
 
 ## Changelog
+
+### v2.1.17 (build 127+)
+- The remembered-device token and a stable client identifier persist in the default Keychain across app updates, keyed by server and username.
+- Attempt 0 uses machine connect history, including the p90 of recent connects plus a margin, instead of a 15-second ping wait alone.
+- The first-frame watchdog starts only after session setup and only resends screen requests on the same socket while connect is pending.
+- A brief inactive state no longer pauses the session. Backgrounding holds a pending connect for about 30 seconds.
+- Technician online/offline notifications are logged, and a cancelled LAN IP lookup is not reported as a failure.
 
 ### v2.1.16 (build 119+)
 - A missing first screen tile triggers a resend, then a clean reconnect, instead of a silent black screen.

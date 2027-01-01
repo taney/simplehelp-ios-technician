@@ -23,6 +23,18 @@ final class SessionAutoPolicyTests: XCTestCase {
         XCTAssertEqual(plan.reconnectDelay, 1)
     }
 
+    func testAttemptZeroUsesHistoryP90PlusMarginWhenPingIsMedium() {
+        XCTAssertEqual(MachineConnectHistory.percentile90([11_194, 24_100]), 24_100)
+        let history = MachineConnectHistory.percentile90([24_100])
+        let plan = SessionAutoPolicy.retryPlan(serverLatencyMs: 127, previousConnectMs: history, attempt: 0)
+        XCTAssertEqual(plan.band, .medium)
+        XCTAssertGreaterThanOrEqual(plan.connectTimeout, 35)
+        XCTAssertGreaterThanOrEqual(plan.connectTimeout, 40)
+        XCTAssertLessThanOrEqual(plan.connectTimeout, 60)
+        let pingOnly = SessionAutoPolicy.retryPlan(serverLatencyMs: 127, previousConnectMs: nil, attempt: 0)
+        XCTAssertEqual(pingOnly.connectTimeout, 15)
+    }
+
     func testOneHighPingStartsBalancedInsteadOfLowBandwidth() {
         XCTAssertEqual(SessionAutoPolicy.initialQuality(serverLatencyMs: 158), .balanced)
         XCTAssertEqual(SessionAutoPolicy.initialQuality(serverLatencyMs: 220), .balanced)
@@ -50,7 +62,7 @@ final class SessionAutoPolicyTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         let now = Date()
-        XCTAssertTrue(MachineConnectHistory.record(machineID: "SG_DEMO", connectMs: 20_000, now: now.addingTimeInterval(-7 * 60 * 60), defaults: defaults))
+        XCTAssertTrue(MachineConnectHistory.record(machineID: "SG_DEMO", connectMs: 20_000, now: now.addingTimeInterval(-31 * 24 * 60 * 60), defaults: defaults))
         XCTAssertNil(MachineConnectHistory.previousConnectMs(for: "SG_DEMO", now: now, defaults: defaults))
         XCTAssertTrue(MachineConnectHistory.record(machineID: "SG_DEMO", connectMs: 4_000, now: now, defaults: defaults))
         XCTAssertFalse(MachineConnectHistory.record(machineID: "SG_DEMO", connectMs: 4_000, now: now, defaults: defaults))

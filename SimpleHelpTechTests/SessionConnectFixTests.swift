@@ -124,6 +124,27 @@ final class SessionConnectFixTests: XCTestCase {
     }
 
     @MainActor
+    func testScreenSizeBeforeSetupDoesNotArmTheFirstFrameWatchdog() async throws {
+        var mocks: [MockWebSocketTransport] = []
+        let session = makeSession(firstFrameTimeout: 0.15, automaticRetryLimit: 0) { mocks.append($0) }
+        session.connect()
+        try await finishHandshake(mocks[0])
+        try await waitUntil(timeout: 2) {
+            mocks[0].sent.contains { text in
+                (try? JSONValue.parse(text))?["payload"]["payload"]["type"].int == SHMsg.connectToMachine
+            }
+        }
+        mocks[0].enqueue(.text(#"{"plane":0,"payload":{"conv":0,"payload":{"type":1}}}"#))
+        mocks[0].enqueue(.text(#"{"plane":2,"payload":{"machineID":"SG_DEMO"}}"#))
+        try await sendScreenSize(mocks[0])
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertFalse(session.connectionFailed)
+        XCTAssertNotEqual(session.status, SessionConnectPolicy.requestingScreenAgainStatus)
+        XCTAssertNotEqual(session.status, SessionConnectPolicy.setupTimedOutStatus)
+        session.disconnect()
+    }
+
+    @MainActor
     func testBackgroundPausesAPendingRetryAndForegroundRestartsIt() async throws {
         var mocks: [MockWebSocketTransport] = []
         let session = makeSession(
@@ -134,12 +155,12 @@ final class SessionConnectFixTests: XCTestCase {
         try await finishHandshake(mocks[0])
         try await waitUntil(timeout: 2) { session.status == "Retrying connection…" }
 
-        session.setAutomaticChecksPaused(true)
+        session.pauseConnectAfterBackgroundHold()
         try await Task.sleep(for: .milliseconds(800))
         XCTAssertEqual(mocks.count, 1)
         XCTAssertFalse(session.isTerminated)
 
-        session.setAutomaticChecksPaused(false)
+        session.resumeConnectAfterForeground()
         try await waitUntil(timeout: 2) { mocks.count == 2 }
         XCTAssertEqual(mocks.count, 2)
         session.closeByUser()

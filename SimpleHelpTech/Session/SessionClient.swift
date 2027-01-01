@@ -290,10 +290,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             url: settings.websocketURL,
             serverURL: settings.normalizedServerURL,
             host: settings.host,
+            keychain: keychain,
             transportFactory: transportFactory
         )
         socket.delegate = self
         self.socket = socket
+        displays = []
+        selectedDisplayIndex = 0
         note("Opening session socket for \(launch.title) target=\(launch.targetID)")
         status = "Connecting to \(launch.title)…"
         let token = auth.currentSessionTokenWithSource()
@@ -302,7 +305,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         activeConnectTimeout = usesAdaptiveConnectTimeout
             ? SessionAutoPolicy.retryPlan(
                 serverLatencyMs: nil,
-                previousConnectMs: MachineConnectHistory.previousConnectMs(for: launch.targetID),
+                previousConnectMs: MachineConnectHistory.previousConnectMs(for: launch.targetID, keychain: keychain),
                 attempt: automaticRetriesUsed
             ).connectTimeout
             : connectToTimeout
@@ -405,6 +408,11 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
     }
 
+    private func resendScreenRequests() async {
+        try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenContinuous, "continuousSend": true])
+        try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenForceResendAll])
+    }
+
     private func sendMonitorSwitch(generation: Int, stopAfterFirstTile: Bool = false) async {
         guard let display = selectedDisplay else { return }
         DiagnosticsLog.shared.log(
@@ -439,10 +447,25 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
 
     func setAutomaticChecksPaused(_ paused: Bool) {
         automaticChecksPaused = paused
-        if paused {
-            pauseConnectWork()
-        } else {
+    }
+
+    func holdConnectThroughBackground() {
+        note("Holding pending connect while the app is in the background")
+    }
+
+    func pauseConnectAfterBackgroundHold() {
+        pauseConnectWork()
+    }
+
+    func resumeConnectAfterForeground() {
+        if connectPaused {
             resumeConnectWork()
+        }
+        if connectionFailed, !userEnded, !isSessionReady {
+            note("Foreground resume is reconnecting a session whose socket closed")
+            connect()
+        } else if !userEnded, !connectionFailed {
+            note("Foreground resume kept the pending session socket")
         }
     }
 
@@ -967,7 +990,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             let elapsed = connectToSentAt.map { SessionConnectPolicy.elapsedMilliseconds(since: $0) } ?? 0
             note("connectTo response type=\(response["type"].int ?? 0) elapsedMs=\(elapsed)")
             if response["type"].int != SHPC.license {
-                MachineConnectHistory.record(machineID: launch.targetID, connectMs: elapsed)
+                MachineConnectHistory.record(machineID: launch.targetID, connectMs: elapsed, keychain: keychain)
             }
             DiagnosticsLog.shared.flushPendingWrites()
             if response["type"].int == SHPC.license {
@@ -1090,7 +1113,14 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             note("Remote machine is updating")
             startSetupWatchdog(generation: connectGeneration)
         default:
-            if SessionConnectPolicy.isIgnoredConsoleNotification(type) {
+            if type == SHPC.notifyTechOnline || type == SHPC.notifyTechOffline {
+                DiagnosticsLog.shared.log(
+                    "session",
+                    type == SHPC.notifyTechOnline ? "Technician online" : "Technician offline",
+                    severity: .info,
+                    details: "type=\(type)"
+                )
+            } else if SessionConnectPolicy.isIgnoredConsoleNotification(type) {
                 if !isSessionReady {
                     DiagnosticsLog.shared.log(
                         "session",
@@ -1234,7 +1264,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             connectionFailed = false
             let delay = SessionAutoPolicy.retryPlan(
                 serverLatencyMs: serverLatencyMs,
-                previousConnectMs: MachineConnectHistory.previousConnectMs(for: launch.targetID),
+                previousConnectMs: MachineConnectHistory.previousConnectMs(for: launch.targetID, keychain: keychain),
                 attempt: automaticRetriesUsed
             ).reconnectDelay
             status = "Retrying connection…"
@@ -1372,7 +1402,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
                 let generation = monitorSwitchGeneration
                 Task { await sendMonitorSwitch(generation: generation, stopAfterFirstTile: true) }
                 replayEarlyFrames()
-                if tilesDrawnSinceConnect == 0 {
+                if setupComplete, tilesDrawnSinceConnect == 0 {
                     startFirstFrameWatchdog()
                 }
             }
@@ -1751,7 +1781,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         if usesAdaptiveConnectTimeout {
             let plan = SessionAutoPolicy.retryPlan(
                 serverLatencyMs: serverLatencyMs,
-                previousConnectMs: MachineConnectHistory.previousConnectMs(for: launch.targetID),
+                previousConnectMs: MachineConnectHistory.previousConnectMs(for: launch.targetID, keychain: keychain),
                 attempt: automaticRetriesUsed
             )
             activeConnectTimeout = plan.connectTimeout
@@ -1928,7 +1958,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func startFirstFrameWatchdog(after delay: TimeInterval? = nil) {
-        guard tilesDrawnSinceConnect == 0, selectedDisplay != nil, !userEnded, !connectionFailed else { return }
+        guard setupComplete, tilesDrawnSinceConnect == 0, selectedDisplay != nil, !userEnded, !connectionFailed else { return }
         firstFrameWatchdogTask?.cancel()
         let wait = delay ?? firstFrameTimeout
         firstFrameWatchdogStartedAt = Date()
@@ -1948,13 +1978,16 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
                 self.note("First-frame watchdog retry \(self.firstFrameRetriesUsed)")
                 DiagnosticsLog.shared.warning(
                     "screen",
-                    "No screen tile drawn; resending grab, continuous send, and full frame",
+                    "No screen tile drawn; resending continuous send and full frame",
                     details: "retry=\(self.firstFrameRetriesUsed) binaryFrames=\(self.binaryFramesReceived)"
                 )
-                let switchGeneration = self.monitorSwitchGeneration
-                await self.sendMonitorSwitch(generation: switchGeneration, stopAfterFirstTile: true)
+                await self.resendScreenRequests()
                 guard self.tilesDrawnSinceConnect == 0, !Task.isCancelled else { return }
                 self.startFirstFrameWatchdog()
+                return
+            }
+            guard self.setupComplete else {
+                self.note("First-frame watchdog waited; connect is still pending")
                 return
             }
             self.failConnection(

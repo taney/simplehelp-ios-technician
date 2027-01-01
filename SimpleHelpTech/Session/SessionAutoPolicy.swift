@@ -173,14 +173,24 @@ enum SessionAutoPolicy {
 
 enum MachineConnectHistory {
     static let defaultsKey = "session.connectHistoryRecent"
-    static let recentLimit = 3
-    static let recentWindow: TimeInterval = 6 * 60 * 60
+    static let recentLimit = 8
+    static let recentWindow: TimeInterval = 30 * 24 * 60 * 60
 
-    static func previousConnectMs(for machineID: String, now: Date = Date(), defaults: UserDefaults = .standard) -> Int? {
-        let samples = recentSamples(for: machineID, now: now, defaults: defaults)
-        guard !samples.isEmpty else { return nil }
-        let sorted = samples.map(\.ms).sorted()
-        return sorted[sorted.count / 2]
+    static func previousConnectMs(
+        for machineID: String,
+        now: Date = Date(),
+        defaults: UserDefaults = .standard,
+        keychain: KeychainStore? = nil
+    ) -> Int? {
+        let samples = recentSamples(for: machineID, now: now, defaults: defaults, keychain: keychain)
+        return percentile90(samples.map(\.ms))
+    }
+
+    static func percentile90(_ values: [Int]) -> Int? {
+        guard !values.isEmpty else { return nil }
+        let sorted = values.sorted()
+        let index = min(sorted.count - 1, max(0, Int(ceil(Double(sorted.count) * 0.9)) - 1))
+        return sorted[index]
     }
 
     @discardableResult
@@ -188,11 +198,12 @@ enum MachineConnectHistory {
         machineID: String,
         connectMs: Int,
         now: Date = Date(),
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        keychain: KeychainStore? = nil
     ) -> Bool {
         guard connectMs > 0 else { return false }
-        var stored = load(defaults)
-        var samples = recentSamples(for: machineID, now: now, defaults: defaults)
+        var stored = load(defaults, keychain: keychain)
+        var samples = recentSamples(for: machineID, now: now, defaults: defaults, keychain: keychain)
         if samples.last?.ms == connectMs {
             return false
         }
@@ -203,6 +214,9 @@ enum MachineConnectHistory {
         stored[machineID] = samples.map { ["ms": $0.ms, "at": Int($0.at)] }
         if let data = try? JSONEncoder().encode(stored) {
             defaults.set(data, forKey: defaultsKey)
+            if let json = String(data: data, encoding: .utf8) {
+                keychain?.saveConnectHistory(json)
+            }
         }
         return true
     }
@@ -212,16 +226,29 @@ enum MachineConnectHistory {
         var at: TimeInterval
     }
 
-    private static func load(_ defaults: UserDefaults) -> [String: [[String: Int]]] {
+    private static func load(_ defaults: UserDefaults, keychain: KeychainStore?) -> [String: [[String: Int]]] {
+        if let json = keychain?.readConnectHistory(),
+           let data = json.data(using: .utf8),
+           let stored = try? JSONDecoder().decode([String: [[String: Int]]].self, from: data) {
+            return stored
+        }
         guard let data = defaults.data(forKey: defaultsKey),
               let stored = try? JSONDecoder().decode([String: [[String: Int]]].self, from: data) else {
             return [:]
         }
+        if let json = String(data: data, encoding: .utf8) {
+            keychain?.saveConnectHistory(json)
+        }
         return stored
     }
 
-    private static func recentSamples(for machineID: String, now: Date, defaults: UserDefaults) -> [Sample] {
-        let raw = load(defaults)[machineID] ?? []
+    private static func recentSamples(
+        for machineID: String,
+        now: Date,
+        defaults: UserDefaults,
+        keychain: KeychainStore?
+    ) -> [Sample] {
+        let raw = load(defaults, keychain: keychain)[machineID] ?? []
         let cutoff = now.timeIntervalSince1970 - recentWindow
         return raw.compactMap { item in
             guard let ms = item["ms"], let at = item["at"], TimeInterval(at) >= cutoff else { return nil }
