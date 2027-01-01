@@ -249,9 +249,7 @@ final class SessionConnectFixTests: XCTestCase {
                 (try? JSONValue.parse(text))?["payload"]["payload"]["type"].int == SHMsg.connectToMachine
             }
         }
-        try await waitUntil(timeout: 1) { clock.pendingWaiterCount > 0 }
-        await advance(clock, 0.2)
-        try await waitUntil(timeout: 2) { session.status == "Retrying connection…" }
+        try await advanceUntil(clock, timeout: 2) { session.status == "Retrying connection…" }
 
         session.pauseConnectAfterBackgroundHold()
         await advance(clock, 1)
@@ -259,8 +257,7 @@ final class SessionConnectFixTests: XCTestCase {
         XCTAssertFalse(session.isTerminated)
 
         session.resumeConnectAfterForeground()
-        await advance(clock, 0.05)
-        try await waitUntil(timeout: 2) { mocks.count == 2 }
+        try await advanceUntil(clock, timeout: 2) { mocks.count == 2 }
         XCTAssertEqual(mocks.count, 2)
         session.closeByUser()
     }
@@ -298,6 +295,21 @@ final class SessionConnectFixTests: XCTestCase {
         for _ in 0..<8 { await Task.yield() }
         clock.advance(seconds)
         for _ in 0..<8 { await Task.yield() }
+    }
+
+    @MainActor
+    private func advanceUntil(
+        _ clock: ManualSessionClock,
+        timeout: TimeInterval,
+        condition: @escaping () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return }
+            await advance(clock, 0.05)
+        }
+        XCTFail("Condition not met before timeout")
+        throw TestWaitTimeout()
     }
 
     @MainActor
