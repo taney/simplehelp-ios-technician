@@ -650,6 +650,7 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertEqual(store.readDeviceKey(host: "hpconnect.me"), "device-secret")
         store.saveDeviceKey("user-secret", server: "hpconnect.me", username: "Taney")
         XCTAssertEqual(store.readDeviceKey(server: "HPConnect.me", username: "taney"), "user-secret")
+        XCTAssertEqual(store.readDeviceKey(host: "hpconnect.me"), "device-secret")
         let firstID = store.stableDeviceIdentifier()
         XCTAssertFalse(firstID.isEmpty)
         XCTAssertEqual(store.stableDeviceIdentifier(), firstID)

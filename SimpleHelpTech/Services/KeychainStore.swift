@@ -96,7 +96,10 @@ struct KeychainStore: Sendable {
     func saveDeviceKey(_ key: String, server: String, username: String) {
         let account = deviceKeyAccount(server: server, username: username)
         save(account: account, value: key)
-        save(account: "deviceKey.\(normalizedHost(server))", value: key)
+        let legacyAccount = "deviceKey.\(normalizedHost(server))"
+        if account == legacyAccount || read(account: legacyAccount) == nil {
+            save(account: legacyAccount, value: key)
+        }
     }
 
     func readDeviceKey(server: String, username: String) -> String? {
