@@ -7,7 +7,15 @@ enum SessionConnectPolicy {
     static let setupTimeout: TimeInterval = 45
     static let remoteAcceptTimeout: TimeInterval = 90
     static let firstFrameWait: TimeInterval = 2.8
+    static let slowFirstFrameWait: TimeInterval = 6
     static let firstFrameRetryLimit = 2
+
+    static func firstFrameWait(previousConnectMs: Int?) -> TimeInterval {
+        if let previousConnectMs, previousConnectMs >= SessionAutoPolicy.slowMachineConnectMs {
+            return slowFirstFrameWait
+        }
+        return firstFrameWait
+    }
     static let earlyFrameLimit = 48
     static let connectActivityWindow: TimeInterval = 8
     static let waitingForScreenStatus = "Waiting for the remote screen…"

@@ -106,12 +106,12 @@ final class DiagnosticLogTests: XCTestCase {
         let log = DiagnosticsLog(capacity: 20, fileURL: temporaryLogURL())
         log.log("session", "Connect timeout 40s attempt=0")
         log.log("session", "Server ping elapsedMs=127")
-        log.warning("screen", "No screen tile drawn; resending continuous send and full frame", details: "retry=1 binaryFrames=0")
+        log.warning("screen", "No screen tile drawn; resending grab, continuous send, and full frame", details: "retry=1 binaryFrames=0")
         log.log("session", "First screen tile drawn")
         let exported = log.exportText()
         XCTAssertTrue(exported.contains("Connect timeout 40s attempt=0"))
         XCTAssertTrue(exported.contains("Server ping elapsedMs=127"))
-        XCTAssertTrue(exported.contains("resending continuous send and full frame"))
+        XCTAssertTrue(exported.contains("resending grab, continuous send, and full frame"))
         XCTAssertTrue(exported.contains("First screen tile drawn"))
     }
 

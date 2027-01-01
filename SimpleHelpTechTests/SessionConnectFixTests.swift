@@ -50,6 +50,9 @@ final class SessionConnectFixTests: XCTestCase {
         XCTAssertTrue(SessionConnectPolicy.shouldRetryFirstFrame(retriesUsed: 0, tilesDrawn: 0))
         XCTAssertFalse(SessionConnectPolicy.shouldRetryFirstFrame(retriesUsed: 0, tilesDrawn: 1))
         XCTAssertFalse(SessionConnectPolicy.shouldRetryFirstFrame(retriesUsed: 2, tilesDrawn: 0))
+        XCTAssertEqual(SessionConnectPolicy.firstFrameWait(previousConnectMs: nil), 2.8)
+        XCTAssertEqual(SessionConnectPolicy.firstFrameWait(previousConnectMs: 9_339), 2.8)
+        XCTAssertEqual(SessionConnectPolicy.firstFrameWait(previousConnectMs: 24_100), 6)
     }
 
     @MainActor
@@ -66,8 +69,9 @@ final class SessionConnectFixTests: XCTestCase {
         let grabsBefore = grabCount(mocks[0])
         await advance(clock, 0.2)
         try await waitUntil(timeout: 1) {
-            session.status == SessionConnectPolicy.requestingScreenAgainStatus || self.grabCount(mocks[0]) > grabsBefore
+            session.status == SessionConnectPolicy.requestingScreenAgainStatus && self.grabCount(mocks[0]) > grabsBefore
         }
+        XCTAssertGreaterThan(self.grabCount(mocks[0]), grabsBefore)
         XCTAssertFalse(session.connectionFailed)
 
         mocks[0].enqueue(.data(tileFrame()))

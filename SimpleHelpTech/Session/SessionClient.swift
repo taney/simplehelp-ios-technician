@@ -59,6 +59,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private var setupWatchdogStartedAt: Date?
     private var setupWatchdogDuration: TimeInterval = 0
     private var firstFrameWatchdogStartedAt: Date?
+    private var firstFrameWatchdogDuration: TimeInterval = 0
     private var pausedConnectRemaining: TimeInterval?
     private var pausedSetupRemaining: TimeInterval?
     private var pausedFirstFrameRemaining: TimeInterval?
@@ -452,8 +453,18 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     private func resendScreenRequests() async {
+        await requestGrab()
         try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenContinuous, "continuousSend": true])
         try? await sendSession(subplane: 1, payload: ["type": SHMsg.screenForceResendAll])
+    }
+
+    private var activeFirstFrameWait: TimeInterval {
+        if firstFrameTimeout != SessionConnectPolicy.firstFrameWait {
+            return firstFrameTimeout
+        }
+        return SessionConnectPolicy.firstFrameWait(
+            previousConnectMs: MachineConnectHistory.previousConnectMs(for: launch.targetID, keychain: keychain)
+        )
     }
 
     private func sendMonitorSwitch(generation: Int, stopAfterFirstTile: Bool = false) async {
@@ -2019,7 +2030,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             pausedSetupRemaining = max(0.2, setupWatchdogDuration - clock.now().timeIntervalSince(started))
         }
         if let started = firstFrameWatchdogStartedAt, tilesDrawnSinceConnect == 0 {
-            pausedFirstFrameRemaining = max(0.2, firstFrameTimeout - clock.now().timeIntervalSince(started))
+            pausedFirstFrameRemaining = max(0.2, firstFrameWatchdogDuration - clock.now().timeIntervalSince(started))
         }
         connectToTimeoutTask?.cancel()
         setupTimeoutTask?.cancel()
@@ -2052,8 +2063,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private func startFirstFrameWatchdog(after delay: TimeInterval? = nil) {
         guard setupComplete, tilesDrawnSinceConnect == 0, selectedDisplay != nil, !userEnded, !connectionFailed else { return }
         firstFrameWatchdogTask?.cancel()
-        let wait = delay ?? firstFrameTimeout
+        let wait = delay ?? activeFirstFrameWait
         firstFrameWatchdogStartedAt = clock.now()
+        firstFrameWatchdogDuration = wait
         let generation = connectGeneration
         firstFrameWatchdogTask = Task { [weak self] in
             guard let self else { return }
@@ -2071,7 +2083,7 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
                 self.note("First-frame watchdog retry \(self.firstFrameRetriesUsed)")
                 DiagnosticsLog.shared.warning(
                     "screen",
-                    "No screen tile drawn; resending continuous send and full frame",
+                    "No screen tile drawn; resending grab, continuous send, and full frame",
                     details: "retry=\(self.firstFrameRetriesUsed) binaryFrames=\(self.binaryFramesReceived)"
                 )
                 await self.resendScreenRequests()
