@@ -29,31 +29,35 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Select Xcode
+      - name: Select Xcode 27
+        id: xcode
         run: |
           set -euo pipefail
+          sw_vers
+          ls -d /Applications/Xcode*.app || true
           if [ -d /Applications/Xcode_27.1.app ]; then
-            sudo xcode-select -s /Applications/Xcode_27.1.app
+            XCODE_APP=/Applications/Xcode_27.1.app
           else
-            XCODE_27="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
-            if [ -n "${XCODE_27}" ]; then
-              sudo xcode-select -s "${XCODE_27}"
-            else
-              echo "Xcode 27.x not found in /Applications; using the runner default."
-              ls -d /Applications/Xcode*.app || true
-            fi
+            XCODE_APP="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
           fi
+          if [ -z "${XCODE_APP}" ]; then
+            echo "Xcode 27 is not installed. Refusing to build the Duo IPA with an older SDK."
+            exit 1
+          fi
+          sudo xcode-select -s "${XCODE_APP}"
           xcodebuild -version
           SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "Selected ${XCODE_APP}"
           echo "iphoneos SDK ${SDK_VERSION}"
-          echo "Selected $(xcode-select -p)"
           case "${SDK_VERSION}" in
             27.1*) ;;
             *)
-              echo "Expected iphoneos27.1 SDK for native iPhone Duo full-screen, got ${SDK_VERSION}"
+              echo "Expected iphoneos 27.1 SDK, got ${SDK_VERSION}. Refusing to fall back."
               exit 1
               ;;
           esac
+          echo "xcode=${XCODE_APP}" >> "${GITHUB_OUTPUT}"
+          echo "sdk=${SDK_VERSION}" >> "${GITHUB_OUTPUT}"
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -202,6 +206,17 @@ jobs:
           echo "build=${BUILD}" >> "${GITHUB_OUTPUT}"
           echo "unsigned_ipa=${IPA_NAME}" >> "${GITHUB_OUTPUT}"
           ls -lh "${IPA_NAME}"
+          SDK_NAME="$(/usr/libexec/PlistBuddy -c 'Print DTSDKName' "${APP_PATH}/Info.plist")"
+          PLATFORM_VERSION="$(/usr/libexec/PlistBuddy -c 'Print DTPlatformVersion' "${APP_PATH}/Info.plist")"
+          echo "DTSDKName ${SDK_NAME}"
+          echo "DTPlatformVersion ${PLATFORM_VERSION}"
+          case "${SDK_NAME} ${PLATFORM_VERSION}" in
+            *27.1*) ;;
+            *)
+              echo "IPA SDK is not 27.1: DTSDKName=${SDK_NAME} DTPlatformVersion=${PLATFORM_VERSION}"
+              exit 1
+              ;;
+          esac
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
