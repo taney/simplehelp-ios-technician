@@ -38,6 +38,12 @@ final class ManualSessionClock: SessionClock, @unchecked Sendable {
         return current
     }
 
+    var pendingWaiterCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return waiters.count
+    }
+
     func sleep(seconds: TimeInterval) async {
         let waiterID = UUID()
         await withTaskCancellationHandler {

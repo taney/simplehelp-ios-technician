@@ -580,7 +580,11 @@ final class ConsoleReconnectTests: XCTestCase {
         model.handleScenePhase(.background)
         XCTAssertEqual(backgroundTasks.beginCount, 1)
         XCTAssertFalse(model.console.isPaused)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        let waiterDeadline = Date().addingTimeInterval(1)
+        while Date() < waiterDeadline, clock.pendingWaiterCount == 0 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertGreaterThan(clock.pendingWaiterCount, 0)
         clock.advance(30)
         let pauseDeadline = Date().addingTimeInterval(1)
         while Date() < pauseDeadline, !model.console.isPaused {

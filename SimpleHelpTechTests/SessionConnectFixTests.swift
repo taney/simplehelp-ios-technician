@@ -217,6 +217,12 @@ final class SessionConnectFixTests: XCTestCase {
         let session = makeSession(connectToTimeout: 1, automaticRetryLimit: 0, clock: clock) { mocks.append($0) }
         session.connect()
         try await finishHandshake(mocks[0])
+        try await waitUntil(timeout: 2) {
+            mocks[0].sent.contains { text in
+                (try? JSONValue.parse(text))?["payload"]["payload"]["type"].int == SHMsg.connectToMachine
+            }
+        }
+        try await waitUntil(timeout: 1) { clock.pendingWaiterCount > 0 }
         session.pauseConnectForBackground()
         await advance(clock, 5)
         XCTAssertFalse(session.connectionFailed)
@@ -238,6 +244,12 @@ final class SessionConnectFixTests: XCTestCase {
         ) { mocks.append($0) }
         session.connect()
         try await finishHandshake(mocks[0])
+        try await waitUntil(timeout: 2) {
+            mocks[0].sent.contains { text in
+                (try? JSONValue.parse(text))?["payload"]["payload"]["type"].int == SHMsg.connectToMachine
+            }
+        }
+        try await waitUntil(timeout: 1) { clock.pendingWaiterCount > 0 }
         await advance(clock, 0.2)
         try await waitUntil(timeout: 2) { session.status == "Retrying connection…" }
 
