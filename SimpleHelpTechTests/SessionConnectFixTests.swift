@@ -126,7 +126,7 @@ final class SessionConnectFixTests: XCTestCase {
     @MainActor
     func testScreenSizeBeforeSetupDoesNotArmTheFirstFrameWatchdog() async throws {
         var mocks: [MockWebSocketTransport] = []
-        let session = makeSession(firstFrameTimeout: 0.15, automaticRetryLimit: 0) { mocks.append($0) }
+        let session = makeSession(automaticRetryLimit: 0, firstFrameTimeout: 0.15) { mocks.append($0) }
         session.connect()
         try await finishHandshake(mocks[0])
         try await waitUntil(timeout: 2) {
