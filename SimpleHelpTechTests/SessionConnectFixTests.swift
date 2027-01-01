@@ -8,6 +8,16 @@ final class SessionConnectFixTests: XCTestCase {
         executionTimeAllowance = 20
     }
 
+    func testManualClockSleepReturnsWhenThePingTimeoutTaskIsCancelled() async {
+        let clock = ManualSessionClock()
+        let sleeper = Task {
+            await clock.sleep(seconds: 30)
+        }
+        try? await Task.sleep(for: .milliseconds(20))
+        sleeper.cancel()
+        await sleeper.value
+    }
+
     func testHistoryFloorAndActiveSocketExtensionPolicy() {
         let slow = SessionAutoPolicy.retryPlan(serverLatencyMs: 40, previousConnectMs: 24_100, attempt: 0)
         XCTAssertEqual(slow.connectTimeout, 60)

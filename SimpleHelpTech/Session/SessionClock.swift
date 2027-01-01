@@ -15,11 +15,18 @@ final class SystemSessionClock: SessionClock, @unchecked Sendable {
     }
 }
 
-/// Test clock. Sleepers resume only when the test advances time.
+/// Test clock. Sleepers resume when the test advances time, or when the task is cancelled.
 final class ManualSessionClock: SessionClock, @unchecked Sendable {
+    private struct Waiter {
+        let id: UUID
+        let deadline: Date
+        let continuation: CheckedContinuation<Void, Never>
+    }
+
     private let lock = NSLock()
     private var current: Date
-    private var waiters: [(deadline: Date, continuation: CheckedContinuation<Void, Never>)] = []
+    private var waiters: [Waiter] = []
+    private var cancelledBeforeEnqueue: Set<UUID> = []
 
     init(now: Date = Date(timeIntervalSince1970: 1_800_000_000)) {
         current = now
@@ -32,16 +39,13 @@ final class ManualSessionClock: SessionClock, @unchecked Sendable {
     }
 
     func sleep(seconds: TimeInterval) async {
-        await withCheckedContinuation { continuation in
-            lock.lock()
-            let deadline = current.addingTimeInterval(max(seconds, 0))
-            if deadline <= current {
-                lock.unlock()
-                continuation.resume()
-                return
+        let waiterID = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                self.enqueue(waiterID: waiterID, seconds: seconds, continuation: continuation)
             }
-            waiters.append((deadline, continuation))
-            lock.unlock()
+        } onCancel: {
+            self.cancel(waiterID: waiterID)
         }
     }
 
@@ -52,6 +56,30 @@ final class ManualSessionClock: SessionClock, @unchecked Sendable {
         waiters.removeAll { $0.deadline <= current }
         lock.unlock()
         ready.forEach { $0.continuation.resume() }
+    }
+
+    private func enqueue(waiterID: UUID, seconds: TimeInterval, continuation: CheckedContinuation<Void, Never>) {
+        lock.lock()
+        let deadline = current.addingTimeInterval(max(seconds, 0))
+        if cancelledBeforeEnqueue.remove(waiterID) != nil || deadline <= current || Task.isCancelled {
+            lock.unlock()
+            continuation.resume()
+            return
+        }
+        waiters.append(Waiter(id: waiterID, deadline: deadline, continuation: continuation))
+        lock.unlock()
+    }
+
+    private func cancel(waiterID: UUID) {
+        lock.lock()
+        if let index = waiters.firstIndex(where: { $0.id == waiterID }) {
+            let waiter = waiters.remove(at: index)
+            lock.unlock()
+            waiter.continuation.resume()
+            return
+        }
+        cancelledBeforeEnqueue.insert(waiterID)
+        lock.unlock()
     }
 }
 
