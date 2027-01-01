@@ -23,6 +23,7 @@ struct SessionRetryPlan: Equatable {
 enum SessionAutoPolicy {
     static let automaticRetryLimit = 2
     static let evaluationInterval: TimeInterval = 8
+    static let initialEvaluationInterval: TimeInterval = 5
     static let constrainedEvaluationInterval: TimeInterval = 24
     static let minimumSwitchInterval: TimeInterval = 20
     static let downgradeConfirmations = 2
@@ -31,7 +32,7 @@ enum SessionAutoPolicy {
     static let pingTimeout: TimeInterval = 0.35
     static let neutralLatencyMs = 100
     static let historySafetyMargin: TimeInterval = 15
-    static let slowMachineFloor: TimeInterval = 40
+    static let slowMachineFloor: TimeInterval = 60
     static let slowMachineConnectMs = 10_000
 
     static func retryPlan(
@@ -71,8 +72,11 @@ enum SessionAutoPolicy {
         )
     }
 
-    /// One ping can choose Crisp or Balanced. Low-Bandwidth waits for session samples.
-    static func initialQuality(serverLatencyMs: Int?) -> SessionQuality {
+    /// One ping can choose Crisp or Balanced. A machine with a recent slow connect starts Low-Bandwidth.
+    static func initialQuality(serverLatencyMs: Int?, previousConnectMs: Int? = nil) -> SessionQuality {
+        if let previousConnectMs, previousConnectMs >= slowMachineConnectMs {
+            return .lowBandwidth
+        }
         switch SessionLatencyBand.band(for: serverLatencyMs ?? neutralLatencyMs) {
         case .low: return .crisp
         case .medium, .unknown, .high: return .balanced
@@ -142,8 +146,11 @@ enum SessionAutoPolicy {
         backgrounded || disconnected
     }
 
-    static func evaluationInterval(lowPowerMode: Bool, thermalSeriousOrWorse: Bool) -> TimeInterval {
-        (lowPowerMode || thermalSeriousOrWorse) ? constrainedEvaluationInterval : evaluationInterval
+    static func evaluationInterval(lowPowerMode: Bool, thermalSeriousOrWorse: Bool, initialSample: Bool = false) -> TimeInterval {
+        if initialSample, !lowPowerMode, !thermalSeriousOrWorse {
+            return initialEvaluationInterval
+        }
+        return (lowPowerMode || thermalSeriousOrWorse) ? constrainedEvaluationInterval : evaluationInterval
     }
 
     static func shouldCollectLinkSamples(autoMode: Bool, paused: Bool, sessionReady: Bool) -> Bool {

@@ -11,6 +11,10 @@ enum SessionConnectPolicy {
     static let earlyFrameLimit = 48
     static let connectActivityWindow: TimeInterval = 8
     static let waitingForScreenStatus = "Waiting for the remote screen…"
+
+    static func waitingForMachineStatus(title: String, elapsedSeconds: Int) -> String {
+        "Waiting for \(title) to accept… \(max(elapsedSeconds, 0))s"
+    }
     static let requestingScreenAgainStatus = "Requesting the remote screen again…"
     static let stillWaitingForMachineStatus = "Still waiting for the remote machine…"
 

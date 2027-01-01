@@ -23,8 +23,7 @@ final class SessionAutoPolicyTests: XCTestCase {
 
     func testFirstAttemptUsesSlowMachineHistoryInsteadOfAFastPing() {
         let plan = SessionAutoPolicy.retryPlan(serverLatencyMs: 58, previousConnectMs: 20_000, attempt: 0)
-        XCTAssertGreaterThanOrEqual(plan.connectTimeout, 40)
-        XCTAssertLessThanOrEqual(plan.connectTimeout, 60)
+        XCTAssertEqual(plan.connectTimeout, 60)
         XCTAssertEqual(plan.reconnectDelay, 1)
     }
 
@@ -33,9 +32,7 @@ final class SessionAutoPolicyTests: XCTestCase {
         let history = MachineConnectHistory.percentile90([24_100])
         let plan = SessionAutoPolicy.retryPlan(serverLatencyMs: 127, previousConnectMs: history, attempt: 0)
         XCTAssertEqual(plan.band, .medium)
-        XCTAssertGreaterThanOrEqual(plan.connectTimeout, 35)
-        XCTAssertGreaterThanOrEqual(plan.connectTimeout, 40)
-        XCTAssertLessThanOrEqual(plan.connectTimeout, 60)
+        XCTAssertEqual(plan.connectTimeout, 60)
         let pingOnly = SessionAutoPolicy.retryPlan(serverLatencyMs: 127, previousConnectMs: nil, attempt: 0)
         XCTAssertEqual(pingOnly.connectTimeout, 15)
     }
@@ -51,6 +48,16 @@ final class SessionAutoPolicyTests: XCTestCase {
         XCTAssertEqual(plan.band, .medium)
         XCTAssertEqual(plan.connectTimeout, 15)
         XCTAssertEqual(SessionAutoPolicy.initialQuality(serverLatencyMs: nil), .balanced)
+    }
+
+    func testSlowMachineHistoryStartsLowBandwidthThenCanStepUp() {
+        XCTAssertEqual(SessionAutoPolicy.initialQuality(serverLatencyMs: 128, previousConnectMs: 34_793), .lowBandwidth)
+        XCTAssertEqual(SessionAutoPolicy.initialQuality(serverLatencyMs: 30, previousConnectMs: 1_500), .crisp)
+        XCTAssertEqual(SessionAutoPolicy.evaluationInterval(lowPowerMode: false, thermalSeriousOrWorse: false, initialSample: true), 5)
+        XCTAssertEqual(
+            SessionConnectPolicy.waitingForMachineStatus(title: "AES1", elapsedSeconds: 12),
+            "Waiting for AES1 to accept… 12s"
+        )
     }
 
     func testLaterRetriesGetMoreTimeUpToSixtySeconds() {

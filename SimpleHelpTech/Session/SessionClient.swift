@@ -49,6 +49,8 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     private var lastConnectInboundAt: Date?
     private var connectPaused = false
     private var retryPending = false
+    private var connectProgressTask: Task<Void, Never>?
+    private var didEvaluateInitialQuality = false
     private var connectTimeoutStartedAt: Date?
     private var connectTimeoutDuration: TimeInterval = 0
     private var setupWatchdogStartedAt: Date?
@@ -271,6 +273,9 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         pendingAutoQuality = nil
         pendingAutoQualityCount = 0
         lastAutoEvaluationAt = .distantPast
+        didEvaluateInitialQuality = false
+        connectProgressTask?.cancel()
+        connectProgressTask = nil
         terminalStarted = false
         terminalBytesReceived = 0
         terminalShell = 0
@@ -330,7 +335,14 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
     }
 
     func disconnect() {
+        let hadOpenSession = socket != nil || !pending.isEmpty || retryTask != nil || connectProgressTask != nil
+        guard hadOpenSession else {
+            DiagnosticsLog.shared.log("session", "Disconnect skipped; no open session target=\(launch.targetID)")
+            return
+        }
         DiagnosticsLog.shared.log("session", "Disconnecting session target=\(launch.targetID) userEnded=\(userEnded)")
+        connectProgressTask?.cancel()
+        connectProgressTask = nil
         cancelConnectTimeouts()
         cancelFirstFrameWatchdog()
         socket?.delegate = nil
@@ -435,7 +447,13 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         quality = next
         next.save()
         if next == .auto {
-            applyAutoQuality(SessionAutoPolicy.initialQuality(serverLatencyMs: serverLatencyMs), reason: "manual Auto")
+            applyAutoQuality(
+                SessionAutoPolicy.initialQuality(
+                    serverLatencyMs: serverLatencyMs,
+                    previousConnectMs: MachineConnectHistory.previousConnectMs(for: launch.targetID, keychain: keychain)
+                ),
+                reason: "manual Auto"
+            )
         } else {
             effectiveQuality = next
             pendingAutoQuality = nil
@@ -986,11 +1004,14 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         }
         note("Sending \(request["type"] as? Int ?? 0) for \(launch.targetID)")
         connectToSentAt = clock.now()
+        startConnectProgress()
         let generation = connectGeneration
         do {
             let response = try await transact(request, timeout: activeConnectTimeout)
             guard generation == connectGeneration, !connectionFailed else { return }
             let elapsed = connectToSentAt.map { SessionConnectPolicy.elapsedMilliseconds(since: $0) } ?? 0
+            connectProgressTask?.cancel()
+            connectProgressTask = nil
             note("connectTo response type=\(response["type"].int ?? 0) elapsedMs=\(elapsed)")
             if response["type"].int != SHPC.license {
                 MachineConnectHistory.record(machineID: launch.targetID, connectMs: elapsed, keychain: keychain)
@@ -1809,7 +1830,10 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         refreshConnectTimeout()
         if quality == .auto {
             applyAutoQuality(
-                SessionAutoPolicy.initialQuality(serverLatencyMs: serverLatencyMs),
+                SessionAutoPolicy.initialQuality(
+                    serverLatencyMs: serverLatencyMs,
+                    previousConnectMs: MachineConnectHistory.previousConnectMs(for: launch.targetID, keychain: keychain)
+                ),
                 reason: serverLatencyMs == nil ? "neutral fallback" : "initial ping"
             )
         }
@@ -1860,10 +1884,12 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
         let interval = SessionAutoPolicy.evaluationInterval(
             lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
             thermalSeriousOrWorse: ProcessInfo.processInfo.thermalState == .serious
-                || ProcessInfo.processInfo.thermalState == .critical
+                || ProcessInfo.processInfo.thermalState == .critical,
+            initialSample: !didEvaluateInitialQuality
         )
         guard now.timeIntervalSince(lastAutoEvaluationAt) >= interval else { return }
         lastAutoEvaluationAt = now
+        didEvaluateInitialQuality = true
         linkCounters.evaluations += 1
         let recommended = SessionAutoPolicy.recommendedQuality(
             current: effectiveQuality,
@@ -1896,6 +1922,22 @@ final class SessionClient: ObservableObject, WebTechSocketDelegate {
             progressLog.removeFirst(progressLog.count - 40)
         }
         DiagnosticsLog.shared.log("session", message)
+    }
+
+    private func startConnectProgress() {
+        connectProgressTask?.cancel()
+        let generation = connectGeneration
+        let started = clock.now()
+        connectProgressTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                guard generation == self.connectGeneration, !self.userEnded, !self.connectionFailed else { return }
+                guard self.connectToSentAt != nil, !self.isSessionReady else { return }
+                let elapsed = max(0, Int(self.clock.now().timeIntervalSince(started).rounded()))
+                self.status = SessionConnectPolicy.waitingForMachineStatus(title: self.launch.title, elapsedSeconds: elapsed)
+                await self.clock.sleep(seconds: 1)
+            }
+        }
     }
 
     private func scheduleRetry(after delay: TimeInterval) {

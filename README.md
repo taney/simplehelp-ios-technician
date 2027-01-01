@@ -30,9 +30,10 @@ Compiled with **Xcode 27.1** and the **`iphoneos27.1`** SDK so both the folded a
 ## Highlights in `v2.1.17`
 
 - **Trusted Device Survives Updates** — The SimpleHelp remembered-device token and a stable client identifier are stored in the default app Keychain, keyed by server and username. The app does not use `identifierForVendor`, and it does not set a team-prefixed Keychain access group. Login restores saved cookies, and the WebSocket handshake sends the stored token. The diagnostic log records whether that token was found and sent.
-- **Slow Machine Wait On The First Try** — Attempt 0 uses the longer of the ping-based wait and the machine's recent p90 connect time plus a margin. History is kept per machine across launches. A machine that recently took about 24 seconds waits at least 40 seconds, even when the ping is about 127 ms.
+- **Slow Machine Wait On The First Try** — Attempt 0 uses the longer of the ping-based wait and the machine's recent p90 connect time plus a margin. A machine that recently took 10 seconds or more waits 60 seconds. The connecting screen shows `Waiting for <machine> to accept… Ns` while that reply is outstanding.
 - **First-Frame Watchdog After Setup** — The watchdog starts only after `SOCKET_PASSWORDOK` and the screen request. Retries resend continuous send and full frame on the same socket. It does not disconnect while `connectTo` is still pending.
 - **Brief Inactive Does Not Drop The Session** — Control Center or the notification shade does not pause connect timers. Backgrounding holds the pending connect for about 30 seconds, then returning resumes the same socket when it is still open.
+- **Faster First Quality Choice** — A machine with a recent slow connect starts in Low-Bandwidth, then Auto can step up. The first quality sample is taken after about 5 seconds.
 
 ## Highlights in `v2.1.16`
 
@@ -269,7 +270,8 @@ Workflow: [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) r
 
 ### v2.1.17 (build 127+)
 - The remembered-device token and a stable client identifier persist in the default Keychain across app updates, keyed by server and username.
-- Attempt 0 uses machine connect history, including the p90 of recent connects plus a margin, instead of a 15-second ping wait alone.
+- Attempt 0 uses machine connect history, including the p90 of recent connects plus a margin, and a slow machine waits 60 seconds. The connecting screen counts the seconds while the machine accepts.
+- A machine with a recent slow connect starts in Low-Bandwidth, and the first Auto sample is taken after about 5 seconds.
 - The first-frame watchdog starts only after session setup and only resends screen requests on the same socket while connect is pending.
 - A brief inactive state no longer pauses the session. Backgrounding holds a pending connect for about 30 seconds.
 - Technician online/offline notifications are logged, and a cancelled LAN IP lookup is not reported as a failure.

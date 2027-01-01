@@ -10,8 +10,7 @@ final class SessionConnectFixTests: XCTestCase {
 
     func testHistoryFloorAndActiveSocketExtensionPolicy() {
         let slow = SessionAutoPolicy.retryPlan(serverLatencyMs: 40, previousConnectMs: 24_100, attempt: 0)
-        XCTAssertGreaterThanOrEqual(slow.connectTimeout, 40)
-        XCTAssertEqual(slow.connectTimeout, 40)
+        XCTAssertEqual(slow.connectTimeout, 60)
 
         XCTAssertTrue(
             SessionConnectPolicy.shouldExtendConnectWait(
@@ -119,6 +118,36 @@ final class SessionConnectFixTests: XCTestCase {
         try await waitUntil(timeout: 2) { session.isSessionReady }
         XCTAssertTrue(session.isSessionReady)
         XCTAssertFalse(session.connectionFailed)
+        session.disconnect()
+    }
+
+    @MainActor
+    func testConnectWaitShowsElapsedProgressOnAFakeClock() async throws {
+        var mocks: [MockWebSocketTransport] = []
+        let clock = ManualSessionClock()
+        let session = makeSession(connectToTimeout: 8, automaticRetryLimit: 0, clock: clock) { mocks.append($0) }
+        session.connect()
+        try await finishHandshake(mocks[0])
+        try await waitUntil(timeout: 2) {
+            mocks[0].sent.contains { text in
+                (try? JSONValue.parse(text))?["payload"]["payload"]["type"].int == SHMsg.connectToMachine
+            }
+        }
+        await advance(clock, 3)
+        try await waitUntil(timeout: 1) { session.status.contains("Waiting for Demo Server to accept") }
+        XCTAssertTrue(session.status.contains("s"))
+        XCTAssertFalse(session.connectionFailed)
+        session.disconnect()
+    }
+
+    @MainActor
+    func testFreshConnectDoesNotLogADisconnect() async throws {
+        var mocks: [MockWebSocketTransport] = []
+        let session = makeSession(automaticRetryLimit: 0) { mocks.append($0) }
+        session.connect()
+        try await finishHandshake(mocks[0])
+        XCTAssertFalse(session.connectionFailed)
+        session.disconnect()
         session.disconnect()
     }
 

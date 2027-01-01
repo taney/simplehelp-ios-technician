@@ -634,9 +634,9 @@ struct SessionHostView: View {
             if !session.connectionFailed {
                 ProgressView()
             }
-            Text(session.connectionFailed ? "Could not connect" : "Connecting to \(session.launch.title)…")
+            Text(session.connectionFailed ? "Could not connect" : session.status)
                 .font(.headline)
-            Text(session.status)
+            Text(session.connectionFailed ? session.status : "Connecting to \(session.launch.title)…")
                 .font(.caption)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -820,9 +820,9 @@ private struct SessionConnectingOverlay: View {
                 if !session.connectionFailed {
                     ProgressView()
                 }
-                Text(session.connectionFailed ? "Could not connect" : "Connecting to \(session.launch.title)…")
+                Text(session.connectionFailed ? "Could not connect" : session.status)
                     .font(.headline)
-                Text(session.status)
+                Text(session.connectionFailed ? session.status : "Connecting to \(session.launch.title)…")
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
