@@ -10,6 +10,8 @@ final class AppModel {
     let keychain = KeychainStore()
     let biometrics = BiometricLock()
     let urlSession = CookieSession.makeURLSession()
+    private let clock: SessionClock
+    private let backgroundTasks: BackgroundTaskHolding
 
     var authClient: AuthClient
     var console: ConsoleClient
@@ -37,7 +39,12 @@ final class AppModel {
     private var backgroundHoldTask: Task<Void, Never>?
     var backgroundHoldSeconds: TimeInterval = 30
 
-    init() {
+    init(
+        clock: SessionClock = SystemSessionClock(),
+        backgroundTasks: BackgroundTaskHolding = SystemBackgroundTasks()
+    ) {
+        self.clock = clock
+        self.backgroundTasks = backgroundTasks
         let auth = AuthClient(serverURL: SettingsStore().normalizedServerURL, session: urlSession, keychain: keychain)
         self.authClient = auth
         self.console = ConsoleClient(settings: settings, auth: auth, urlSession: urlSession)
@@ -485,17 +492,18 @@ final class AppModel {
             $0.holdConnectThroughBackground()
         }
         if backgroundTaskID == .invalid {
-            backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "simplehelp-connect") { [weak self] in
+            backgroundTaskID = UIBackgroundTaskIdentifier(rawValue: backgroundTasks.begin(name: "simplehelp-connect") { [weak self] in
                 Task { @MainActor in
                     self?.finishConnectBackgroundHold()
                 }
-            }
+            })
         }
         backgroundHoldTask?.cancel()
         let hold = backgroundHoldSeconds
         backgroundHoldTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(hold))
-            guard let self, !Task.isCancelled else { return }
+            guard let self else { return }
+            await self.clock.sleep(seconds: hold)
+            guard !Task.isCancelled else { return }
             self.finishConnectBackgroundHold()
         }
         DiagnosticsLog.shared.log("session", "Background hold started seconds=\(Int(hold))")
@@ -521,7 +529,7 @@ final class AppModel {
 
     private func endBackgroundTask() {
         guard backgroundTaskID != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(backgroundTaskID)
+        backgroundTasks.end(backgroundTaskID.rawValue)
         backgroundTaskID = .invalid
     }
 

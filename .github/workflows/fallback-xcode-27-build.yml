@@ -238,7 +238,8 @@ jobs:
             -derivedDataPath DerivedDataTests \
             test \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 60
+            -default-test-execution-time-allowance 60 \
+            -maximum-test-execution-time-allowance 60
 
       - name: Build unsigned Release app
         run: |

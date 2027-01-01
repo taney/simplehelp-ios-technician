@@ -145,6 +145,7 @@ jobs:
               test-without-building \
               -test-timeouts-enabled YES \
               -default-test-execution-time-allowance 60 \
+              -maximum-test-execution-time-allowance 60 \
               -collect-test-diagnostics never || status=$?
           python3 - <<'PY'
           import subprocess

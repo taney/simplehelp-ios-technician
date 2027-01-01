@@ -2,6 +2,11 @@ import XCTest
 @testable import SimpleHelpTech
 
 final class SessionRecoveryTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        executionTimeAllowance = 20
+    }
+
     func testWebSocketMaximumMessageSizeIsAtLeast64MB() {
         let session = URLSession(configuration: .ephemeral)
         let task = session.webSocketTask(with: URL(string: "wss://127.0.0.1/simplehelp-test")!)

@@ -3,6 +3,11 @@ import XCTest
 @testable import SimpleHelpTech
 
 final class SessionConnectFixTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        executionTimeAllowance = 20
+    }
+
     func testHistoryFloorAndActiveSocketExtensionPolicy() {
         let slow = SessionAutoPolicy.retryPlan(serverLatencyMs: 40, previousConnectMs: 24_100, attempt: 0)
         XCTAssertGreaterThanOrEqual(slow.connectTimeout, 40)
@@ -41,7 +46,8 @@ final class SessionConnectFixTests: XCTestCase {
     @MainActor
     func testFirstFrameWatchdogRetriesThenCancelsWhenATileDraws() async throws {
         var mocks: [MockWebSocketTransport] = []
-        let session = makeSession(firstFrameTimeout: 0.2) { mocks.append($0) }
+        let clock = ManualSessionClock()
+        let session = makeSession(firstFrameTimeout: 0.2, clock: clock) { mocks.append($0) }
         session.connect()
         try await finishHandshake(mocks[0])
         try await completeSetup(mocks[0])
@@ -49,25 +55,18 @@ final class SessionConnectFixTests: XCTestCase {
         try await waitUntil(timeout: 1) { session.displays.count == 1 }
 
         let grabsBefore = grabCount(mocks[0])
-        try await waitUntil(timeout: 1.5) {
+        await advance(clock, 0.2)
+        try await waitUntil(timeout: 1) {
             session.status == SessionConnectPolicy.requestingScreenAgainStatus || self.grabCount(mocks[0]) > grabsBefore
         }
         XCTAssertFalse(session.connectionFailed)
 
         mocks[0].enqueue(.data(tileFrame()))
         try await waitUntil(timeout: 1) { session.framebufferImage != nil && session.status == "Connected" }
-        var grabsAfterTile = self.grabCount(mocks[0])
-        let settleDeadline = Date().addingTimeInterval(0.15)
-        while Date() < settleDeadline {
-            grabsAfterTile = self.grabCount(mocks[0])
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let quietDeadline = Date().addingTimeInterval(0.7)
-        while Date() < quietDeadline {
-            XCTAssertEqual(self.grabCount(mocks[0]), grabsAfterTile)
-            XCTAssertNotEqual(session.status, SessionConnectPolicy.requestingScreenAgainStatus)
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        let grabsAfterTile = self.grabCount(mocks[0])
+        await advance(clock, 0.7)
+        XCTAssertEqual(self.grabCount(mocks[0]), grabsAfterTile)
+        XCTAssertNotEqual(session.status, SessionConnectPolicy.requestingScreenAgainStatus)
         XCTAssertFalse(session.connectionFailed)
         XCTAssertEqual(session.status, "Connected")
         session.disconnect()
@@ -126,7 +125,8 @@ final class SessionConnectFixTests: XCTestCase {
     @MainActor
     func testScreenSizeBeforeSetupDoesNotArmTheFirstFrameWatchdog() async throws {
         var mocks: [MockWebSocketTransport] = []
-        let session = makeSession(automaticRetryLimit: 0, firstFrameTimeout: 0.15) { mocks.append($0) }
+        let clock = ManualSessionClock()
+        let session = makeSession(automaticRetryLimit: 0, firstFrameTimeout: 0.15, clock: clock) { mocks.append($0) }
         session.connect()
         try await finishHandshake(mocks[0])
         try await waitUntil(timeout: 2) {
@@ -137,7 +137,7 @@ final class SessionConnectFixTests: XCTestCase {
         mocks[0].enqueue(.text(#"{"plane":0,"payload":{"conv":0,"payload":{"type":1}}}"#))
         mocks[0].enqueue(.text(#"{"plane":2,"payload":{"machineID":"SG_DEMO"}}"#))
         try await sendScreenSize(mocks[0])
-        try await Task.sleep(for: .milliseconds(600))
+        await advance(clock, 0.6)
         XCTAssertFalse(session.connectionFailed)
         XCTAssertNotEqual(session.status, SessionConnectPolicy.requestingScreenAgainStatus)
         XCTAssertNotEqual(session.status, SessionConnectPolicy.setupTimedOutStatus)
@@ -147,20 +147,24 @@ final class SessionConnectFixTests: XCTestCase {
     @MainActor
     func testBackgroundPausesAPendingRetryAndForegroundRestartsIt() async throws {
         var mocks: [MockWebSocketTransport] = []
+        let clock = ManualSessionClock()
         let session = makeSession(
             connectToTimeout: 0.2,
-            automaticRetryLimit: 2
+            automaticRetryLimit: 2,
+            clock: clock
         ) { mocks.append($0) }
         session.connect()
         try await finishHandshake(mocks[0])
+        await advance(clock, 0.2)
         try await waitUntil(timeout: 2) { session.status == "Retrying connection…" }
 
         session.pauseConnectAfterBackgroundHold()
-        try await Task.sleep(for: .milliseconds(800))
+        await advance(clock, 1)
         XCTAssertEqual(mocks.count, 1)
         XCTAssertFalse(session.isTerminated)
 
         session.resumeConnectAfterForeground()
+        await advance(clock, 0.05)
         try await waitUntil(timeout: 2) { mocks.count == 2 }
         XCTAssertEqual(mocks.count, 2)
         session.closeByUser()
@@ -172,6 +176,7 @@ final class SessionConnectFixTests: XCTestCase {
         connectWaitCeiling: TimeInterval? = nil,
         automaticRetryLimit: Int = 0,
         firstFrameTimeout: TimeInterval = SessionConnectPolicy.firstFrameWait,
+        clock: SessionClock = SystemSessionClock(),
         onMock: @escaping (MockWebSocketTransport) -> Void
     ) -> SessionClient {
         let model = AppModel()
@@ -189,8 +194,15 @@ final class SessionConnectFixTests: XCTestCase {
             setupTimeout: 3,
             automaticRetryLimit: automaticRetryLimit,
             connectWaitCeiling: connectWaitCeiling,
-            firstFrameTimeout: firstFrameTimeout
+            firstFrameTimeout: firstFrameTimeout,
+            clock: clock
         )
+    }
+
+    private func advance(_ clock: ManualSessionClock, _ seconds: TimeInterval) async {
+        for _ in 0..<8 { await Task.yield() }
+        clock.advance(seconds)
+        for _ in 0..<8 { await Task.yield() }
     }
 
     @MainActor
@@ -243,5 +255,8 @@ final class SessionConnectFixTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTFail("Condition not met before timeout")
+        throw TestWaitTimeout()
     }
 }
+
+private struct TestWaitTimeout: Error {}

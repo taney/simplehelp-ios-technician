@@ -2,6 +2,11 @@ import XCTest
 @testable import SimpleHelpTech
 
 final class SessionAutoPolicyTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        executionTimeAllowance = 20
+    }
+
     func testFirstAttemptUsesLatencyBandsWithoutMachineHistory() {
         let low = SessionAutoPolicy.retryPlan(serverLatencyMs: 30, previousConnectMs: nil, attempt: 0)
         XCTAssertEqual(low.connectTimeout, 10)

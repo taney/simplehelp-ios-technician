@@ -132,6 +132,20 @@ final class AuthHandshakePayloadTests: XCTestCase {
     }
 }
 
+final class FakeBackgroundTasks: BackgroundTaskHolding {
+    private(set) var beginCount = 0
+    private(set) var endCount = 0
+
+    func begin(name: String, expiration: @escaping () -> Void) -> Int {
+        beginCount += 1
+        return beginCount
+    }
+
+    func end(_ identifier: Int) {
+        endCount += 1
+    }
+}
+
 final class MockWebSocketTransport: WebSocketTransporting, @unchecked Sendable {
     var onOpen: ((String?) -> Void)?
     var onClose: ((Int, String) -> Void)?
@@ -208,6 +222,11 @@ final class MockWebSocketTransport: WebSocketTransporting, @unchecked Sendable {
 }
 
 final class WebSocketHandshakeTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        executionTimeAllowance = 20
+    }
+
     func testOpenSendsCredentialsThenMetadataThenMachineList() async throws {
         let mock = MockWebSocketTransport()
         let socket = WebTechSocket(
@@ -281,6 +300,11 @@ final class AuthClientRequestTests: XCTestCase {
 
 @MainActor
 final class SessionConnectTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        executionTimeAllowance = 20
+    }
+
     func testTappingMachineCreatesSessionAndSendsConnectTo() async throws {
         let model = AppModel()
         let machine = RemoteMachine(
@@ -444,6 +468,11 @@ final class SessionConnectTests: XCTestCase {
 
 @MainActor
 final class ConsoleReconnectTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        executionTimeAllowance = 20
+    }
+
     func testBackgroundAbortReconnectsWithoutStickingOnErrorBanner() async throws {
         var mocks: [MockWebSocketTransport] = []
         let settings = SettingsStore()
@@ -528,7 +557,9 @@ final class ConsoleReconnectTests: XCTestCase {
     }
 
     func testAppModelBackgroundDoesNotSurfaceAbortBanner() {
-        let model = AppModel()
+        let clock = ManualSessionClock()
+        let backgroundTasks = FakeBackgroundTasks()
+        let model = AppModel(clock: clock, backgroundTasks: backgroundTasks)
         model.isAuthenticated = true
         model.console.setMachinesForTesting([
             RemoteMachine(
@@ -543,16 +574,20 @@ final class ConsoleReconnectTests: XCTestCase {
                 wanIP: ""
             )
         ])
-        model.backgroundHoldSeconds = 0.05
+        model.backgroundHoldSeconds = 30
         model.handleScenePhase(.inactive)
         XCTAssertFalse(model.console.isPaused)
         model.handleScenePhase(.background)
+        XCTAssertEqual(backgroundTasks.beginCount, 1)
         XCTAssertFalse(model.console.isPaused)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        clock.advance(30)
         let pauseDeadline = Date().addingTimeInterval(1)
         while Date() < pauseDeadline, !model.console.isPaused {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }
         XCTAssertTrue(model.console.isPaused)
+        XCTAssertEqual(backgroundTasks.endCount, 1)
         XCTAssertNil(model.console.lastError)
         XCTAssertFalse(model.console.connectionDetail.localizedCaseInsensitiveContains("abort"))
         XCTAssertEqual(model.console.machines.count, 1)
@@ -1241,6 +1276,11 @@ final class BrandingAssetTests: XCTestCase {
 
 @MainActor
 final class ToolboxMultiSelectAndBatchTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        executionTimeAllowance = 20
+    }
+
     private let machines = [
         RemoteMachine(machineID: "SG_1", name: "Desk", online: true, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Acme / HQ"], hostname: "desk", wanIP: ""),
         RemoteMachine(machineID: "SG_2", name: "Laptop", online: false, sessionCount: 0, os: "Windows", consoleUser: "", groups: ["Acme / HQ"], hostname: "lap", wanIP: ""),
