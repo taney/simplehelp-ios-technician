@@ -7,10 +7,22 @@ enum SessionConnectPolicy {
     static let setupTimeout: TimeInterval = 45
     static let remoteAcceptTimeout: TimeInterval = 90
     static let firstFrameWait: TimeInterval = 2.8
+    static let slowFirstFrameWait: TimeInterval = 6
     static let firstFrameRetryLimit = 2
+
+    static func firstFrameWait(previousConnectMs: Int?) -> TimeInterval {
+        if let previousConnectMs, previousConnectMs >= SessionAutoPolicy.slowMachineConnectMs {
+            return slowFirstFrameWait
+        }
+        return firstFrameWait
+    }
     static let earlyFrameLimit = 48
     static let connectActivityWindow: TimeInterval = 8
     static let waitingForScreenStatus = "Waiting for the remote screen…"
+
+    static func waitingForMachineStatus(title: String, elapsedSeconds: Int) -> String {
+        "Waiting for \(title) to accept… \(max(elapsedSeconds, 0))s"
+    }
     static let requestingScreenAgainStatus = "Requesting the remote screen again…"
     static let stillWaitingForMachineStatus = "Still waiting for the remote machine…"
 
@@ -55,7 +67,8 @@ enum SessionConnectPolicy {
              SHPC.notifyMachineRemoved, SHPC.notifyMachineRemovedByID,
              SHPC.notifyMachineFilterableChanged, SHPC.notifyMachineDataChanged,
              SHPC.notifySessionAdded, SHPC.notifySessionRemoved,
-             SHPC.notifyTechPresence, SHPC.notifyUnknown23000:
+             SHPC.notifyTechPresence, SHPC.notifyUnknown23000,
+             SHPC.notifyTechOnline, SHPC.notifyTechOffline:
             return true
         default:
             return false

@@ -634,9 +634,9 @@ struct SessionHostView: View {
             if !session.connectionFailed {
                 ProgressView()
             }
-            Text(session.connectionFailed ? "Could not connect" : "Connecting to \(session.launch.title)…")
+            Text(session.connectionFailed ? "Could not connect" : (session.isReconnecting ? "Reconnecting…" : session.status))
                 .font(.headline)
-            Text(session.status)
+            Text(session.connectionFailed ? session.status : "Connecting to \(session.launch.title)…")
                 .font(.caption)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -815,14 +815,14 @@ private struct SessionConnectingOverlay: View {
     var hidden: Bool
 
     var body: some View {
-        if !hidden && (live.framebufferImage == nil || session.connectionFailed) {
+        if !hidden && (live.framebufferImage == nil || session.connectionFailed || session.isReconnecting) {
             VStack(spacing: 12) {
                 if !session.connectionFailed {
                     ProgressView()
                 }
-                Text(session.connectionFailed ? "Could not connect" : "Connecting to \(session.launch.title)…")
+                Text(session.connectionFailed ? "Could not connect" : (session.isReconnecting ? "Reconnecting…" : session.status))
                     .font(.headline)
-                Text(session.status)
+                Text(session.connectionFailed ? session.status : (session.isReconnecting ? "Keeping the last screen while the session reconnects" : "Connecting to \(session.launch.title)…"))
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)

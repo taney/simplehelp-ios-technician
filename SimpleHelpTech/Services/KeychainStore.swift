@@ -86,11 +86,49 @@ struct KeychainStore: Sendable {
     }
 
     func saveDeviceKey(_ key: String, host: String) {
-        save(account: "deviceKey.\(normalizedHost(host))", value: key)
+        saveDeviceKey(key, server: host, username: "")
     }
 
     func readDeviceKey(host: String) -> String? {
-        read(account: "deviceKey.\(normalizedHost(host))")
+        readDeviceKey(server: host, username: "")
+    }
+
+    func saveDeviceKey(_ key: String, server: String, username: String) {
+        let account = deviceKeyAccount(server: server, username: username)
+        save(account: account, value: key)
+        let legacyAccount = "deviceKey.\(normalizedHost(server))"
+        if account == legacyAccount || read(account: legacyAccount) == nil {
+            save(account: legacyAccount, value: key)
+        }
+    }
+
+    func readDeviceKey(server: String, username: String) -> String? {
+        let account = deviceKeyAccount(server: server, username: username)
+        if let key = read(account: account), !key.isEmpty {
+            return key
+        }
+        let legacy = read(account: "deviceKey.\(normalizedHost(server))")
+        if let legacy, !legacy.isEmpty, !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            save(account: account, value: legacy)
+        }
+        return legacy
+    }
+
+    func stableDeviceIdentifier() -> String {
+        if let existing = read(account: "clientDeviceID"), !existing.isEmpty {
+            return existing
+        }
+        let created = UUID().uuidString
+        save(account: "clientDeviceID", value: created)
+        return created
+    }
+
+    func saveConnectHistory(_ json: String) {
+        save(account: "connectHistory", value: json)
+    }
+
+    func readConnectHistory() -> String? {
+        read(account: "connectHistory")
     }
 
     @discardableResult
@@ -234,11 +272,21 @@ struct KeychainStore: Sendable {
     }
 
     private func baseQuery(account: String) -> [String: Any] {
+        // Default app keychain only. Do not set kSecAttrAccessGroup: a team-prefixed
+        // group changes when an unsigned IPA is re-signed, which drops the item.
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
+    }
+
+    private func deviceKeyAccount(server: String, username: String) -> String {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if user.isEmpty {
+            return "deviceKey.\(normalizedHost(server))"
+        }
+        return "deviceKey.\(normalizedHost(server)).\(user)"
     }
 
     private func machinePasswordAccount(_ machineID: String) -> String {

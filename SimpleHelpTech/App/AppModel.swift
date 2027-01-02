@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 
 @MainActor
 @Observable
@@ -9,6 +10,8 @@ final class AppModel {
     let keychain = KeychainStore()
     let biometrics = BiometricLock()
     let urlSession = CookieSession.makeURLSession()
+    private let clock: SessionClock
+    private let backgroundTasks: BackgroundTaskHolding
 
     var authClient: AuthClient
     var console: ConsoleClient
@@ -32,8 +35,16 @@ final class AppModel {
     private var pendingUsername = ""
     private var pendingPassword = ""
     private var silentReloginInFlight = false
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var backgroundHoldTask: Task<Void, Never>?
+    var backgroundHoldSeconds: TimeInterval = 30
 
-    init() {
+    init(
+        clock: SessionClock = SystemSessionClock(),
+        backgroundTasks: BackgroundTaskHolding = SystemBackgroundTasks()
+    ) {
+        self.clock = clock
+        self.backgroundTasks = backgroundTasks
         let auth = AuthClient(serverURL: SettingsStore().normalizedServerURL, session: urlSession, keychain: keychain)
         self.authClient = auth
         self.console = ConsoleClient(settings: settings, auth: auth, urlSession: urlSession)
@@ -187,7 +198,7 @@ final class AppModel {
     func sessionClient(for launch: SessionLaunch) -> SessionClient {
         if let existing = liveSessions[launch.targetID] {
             existing.applyLaunchViewOnly(launch.viewOnly)
-            if existing.connectionFailed {
+            if existing.connectionFailed, !existing.isReconnecting {
                 DiagnosticsLog.shared.log(
                     "session",
                     "Restarting failed session target=\(launch.targetID)"
@@ -303,7 +314,11 @@ final class AppModel {
             }
             return ips
         } catch {
-            DiagnosticsLog.shared.error("console", "LAN IP lookup failed: \(error.localizedDescription)")
+            if Self.isCancellation(error) {
+                DiagnosticsLog.shared.log("console", "LAN IP lookup cancelled")
+            } else {
+                DiagnosticsLog.shared.error("console", "LAN IP lookup failed: \(error.localizedDescription)")
+            }
             if let properties = try? await fetchServerMachineProperties(machineID: machineID) {
                 return MachineNetworkInfo.lanIPs(fromProperties: properties)
             }
@@ -354,23 +369,21 @@ final class AppModel {
         switch phase {
         case .inactive:
             DiagnosticsLog.shared.flushPendingWrites()
-            liveSessions.values.forEach { $0.setAutomaticChecksPaused(true) }
-            if isAuthenticated {
-                console.noteLifecyclePause()
-            }
         case .background:
             DiagnosticsLog.shared.flushPendingWrites()
-            liveSessions.values.forEach { $0.setAutomaticChecksPaused(true) }
             backgroundedAt = Date()
-            if isAuthenticated {
-                console.suspendForBackground()
-                consoleTick += 1
-            }
+            liveSessions.values.forEach { $0.pauseConnectForBackground() }
+            beginConnectBackgroundHold()
             if settings.biometricLockEnabled, settings.biometricLockTimeout == .immediately {
                 isLocked = true
             }
         case .active:
-            liveSessions.values.forEach { $0.setAutomaticChecksPaused(false) }
+            endConnectBackgroundHold()
+            let backgroundedFor = backgroundedAt.map { Date().timeIntervalSince($0) }
+            liveSessions.values.forEach {
+                $0.setAutomaticChecksPaused(false)
+                $0.resumeConnectAfterForeground(backgroundedFor: backgroundedFor)
+            }
             applyBiometricLockIfNeeded()
             if isAuthenticated, !isLocked {
                 Task { await resumeConsoleIfNeeded(reason: "scene active") }
@@ -385,6 +398,12 @@ final class AppModel {
         DiagnosticsLog.shared.log("console", "Resume requested (\(reason)) ready=\(console.isReady)")
         if console.isReady {
             console.clearLifecyclePause()
+            consoleTick += 1
+            return
+        }
+        if !liveSessions.isEmpty {
+            DiagnosticsLog.shared.log("console", "Foreground session reconnect is not waiting for a console status check")
+            console.resumeAfterForeground()
             consoleTick += 1
             return
         }
@@ -473,6 +492,59 @@ final class AppModel {
         authStep = .credentials
         DiagnosticsLog.shared.log("auth", "Entering console -> opening WebSocket")
         console.connect()
+    }
+
+    private func beginConnectBackgroundHold() {
+        liveSessions.values.forEach {
+            $0.setAutomaticChecksPaused(true)
+            $0.holdConnectThroughBackground()
+        }
+        if backgroundTaskID == .invalid {
+            backgroundTaskID = UIBackgroundTaskIdentifier(rawValue: backgroundTasks.begin(name: "simplehelp-connect") { [weak self] in
+                Task { @MainActor in
+                    self?.finishConnectBackgroundHold()
+                }
+            })
+        }
+        backgroundHoldTask?.cancel()
+        let hold = backgroundHoldSeconds
+        backgroundHoldTask = Task { [weak self] in
+            guard let self else { return }
+            await self.clock.sleep(seconds: hold)
+            guard !Task.isCancelled else { return }
+            self.finishConnectBackgroundHold()
+        }
+        DiagnosticsLog.shared.log("session", "Background hold started seconds=\(Int(hold))")
+    }
+
+    private func finishConnectBackgroundHold() {
+        backgroundHoldTask?.cancel()
+        backgroundHoldTask = nil
+        liveSessions.values.forEach { $0.pauseConnectAfterBackgroundHold() }
+        if isAuthenticated {
+            console.suspendForBackground()
+            consoleTick += 1
+        }
+        endBackgroundTask()
+        DiagnosticsLog.shared.log("session", "Background hold ended; connection timers paused")
+    }
+
+    private func endConnectBackgroundHold() {
+        backgroundHoldTask?.cancel()
+        backgroundHoldTask = nil
+        endBackgroundTask()
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTaskID != .invalid else { return }
+        backgroundTasks.end(backgroundTaskID.rawValue)
+        backgroundTaskID = .invalid
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSURLErrorDomain && nsError.code == URLError.cancelled.rawValue
     }
 
     private func describe(_ error: Error) -> String {

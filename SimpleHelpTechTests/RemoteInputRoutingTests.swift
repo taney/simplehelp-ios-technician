@@ -2,6 +2,11 @@ import XCTest
 @testable import SimpleHelpTech
 
 final class RemoteInputRoutingTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        executionTimeAllowance = 20
+    }
+
     func testProtocolButtonValuesMatchWebTechAndV2015() {
         XCTAssertEqual(SHMsg.buttonLeft, 1024)
         XCTAssertEqual(SHMsg.buttonRight, 4096)

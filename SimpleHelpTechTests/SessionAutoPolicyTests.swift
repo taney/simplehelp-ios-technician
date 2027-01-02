@@ -2,6 +2,11 @@ import XCTest
 @testable import SimpleHelpTech
 
 final class SessionAutoPolicyTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        executionTimeAllowance = 20
+    }
+
     func testFirstAttemptUsesLatencyBandsWithoutMachineHistory() {
         let low = SessionAutoPolicy.retryPlan(serverLatencyMs: 30, previousConnectMs: nil, attempt: 0)
         XCTAssertEqual(low.connectTimeout, 10)
@@ -18,9 +23,18 @@ final class SessionAutoPolicyTests: XCTestCase {
 
     func testFirstAttemptUsesSlowMachineHistoryInsteadOfAFastPing() {
         let plan = SessionAutoPolicy.retryPlan(serverLatencyMs: 58, previousConnectMs: 20_000, attempt: 0)
-        XCTAssertGreaterThanOrEqual(plan.connectTimeout, 40)
-        XCTAssertLessThanOrEqual(plan.connectTimeout, 60)
+        XCTAssertEqual(plan.connectTimeout, 60)
         XCTAssertEqual(plan.reconnectDelay, 1)
+    }
+
+    func testAttemptZeroUsesHistoryP90PlusMarginWhenPingIsMedium() {
+        XCTAssertEqual(MachineConnectHistory.percentile90([11_194, 24_100]), 24_100)
+        let history = MachineConnectHistory.percentile90([24_100])
+        let plan = SessionAutoPolicy.retryPlan(serverLatencyMs: 127, previousConnectMs: history, attempt: 0)
+        XCTAssertEqual(plan.band, .medium)
+        XCTAssertEqual(plan.connectTimeout, 60)
+        let pingOnly = SessionAutoPolicy.retryPlan(serverLatencyMs: 127, previousConnectMs: nil, attempt: 0)
+        XCTAssertEqual(pingOnly.connectTimeout, 15)
     }
 
     func testOneHighPingStartsBalancedInsteadOfLowBandwidth() {
@@ -34,6 +48,16 @@ final class SessionAutoPolicyTests: XCTestCase {
         XCTAssertEqual(plan.band, .medium)
         XCTAssertEqual(plan.connectTimeout, 15)
         XCTAssertEqual(SessionAutoPolicy.initialQuality(serverLatencyMs: nil), .balanced)
+    }
+
+    func testSlowMachineHistoryStartsLowBandwidthThenCanStepUp() {
+        XCTAssertEqual(SessionAutoPolicy.initialQuality(serverLatencyMs: 128, previousConnectMs: 34_793), .lowBandwidth)
+        XCTAssertEqual(SessionAutoPolicy.initialQuality(serverLatencyMs: 30, previousConnectMs: 1_500), .crisp)
+        XCTAssertEqual(SessionAutoPolicy.evaluationInterval(lowPowerMode: false, thermalSeriousOrWorse: false, initialSample: true), 5)
+        XCTAssertEqual(
+            SessionConnectPolicy.waitingForMachineStatus(title: "AES1", elapsedSeconds: 12),
+            "Waiting for AES1 to accept… 12s"
+        )
     }
 
     func testLaterRetriesGetMoreTimeUpToSixtySeconds() {
@@ -50,7 +74,7 @@ final class SessionAutoPolicyTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         let now = Date()
-        XCTAssertTrue(MachineConnectHistory.record(machineID: "SG_DEMO", connectMs: 20_000, now: now.addingTimeInterval(-7 * 60 * 60), defaults: defaults))
+        XCTAssertTrue(MachineConnectHistory.record(machineID: "SG_DEMO", connectMs: 20_000, now: now.addingTimeInterval(-31 * 24 * 60 * 60), defaults: defaults))
         XCTAssertNil(MachineConnectHistory.previousConnectMs(for: "SG_DEMO", now: now, defaults: defaults))
         XCTAssertTrue(MachineConnectHistory.record(machineID: "SG_DEMO", connectMs: 4_000, now: now, defaults: defaults))
         XCTAssertFalse(MachineConnectHistory.record(machineID: "SG_DEMO", connectMs: 4_000, now: now, defaults: defaults))

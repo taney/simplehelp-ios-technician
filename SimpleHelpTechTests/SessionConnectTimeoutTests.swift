@@ -2,6 +2,11 @@ import XCTest
 @testable import SimpleHelpTech
 
 final class SessionConnectTimeoutTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        executionTimeAllowance = 20
+    }
+
     func testUnhandledSummaryOmitsPayloadSecrets() throws {
         let json = try JSONValue.parse(#"{"plane":0,"payload":{"conv":4,"payload":{"type":8000,"password":"secret-value"}}}"#)
         let summary = SessionConnectPolicy.unhandledSummary(json)

@@ -129,10 +129,12 @@ struct SettingsView: View {
                     logCopyConfirmation = "Copied \(count) lines"
                     DiagnosticsLog.shared.log("diagnostics", "Copied \(count) diagnostic lines from Settings")
                 }
-                if let logExportURL {
-                    ShareLink(item: logExportURL) {
-                        Text("Share / Export Logs")
-                    }
+                Button("Copy Logs for Export") {
+                    DiagnosticExport.refreshHeader(serverHost: model.settings.host)
+                    UIPasteboard.general.string = DiagnosticsLog.shared.exportText()
+                    let count = DiagnosticsLog.shared.copyLineCount()
+                    logCopyConfirmation = "Copied \(count) lines"
+                    DiagnosticsLog.shared.log("diagnostics", "Copied \(count) diagnostic lines for export from Settings")
                 }
                 Button("View Logs") { showDiagnostics = true }
                 Button("Clear Logs", role: .destructive) {

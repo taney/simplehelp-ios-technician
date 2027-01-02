@@ -23,6 +23,8 @@ enum SHPC {
     static let notifySGUpdating = 10024000
     static let notifyRemoteUserAccept = 10025000
     static let notifyBatch = 10026010
+    static let notifyTechOnline = 10033011
+    static let notifyTechOffline = 10033012
 }
 
 enum SHMsg {
